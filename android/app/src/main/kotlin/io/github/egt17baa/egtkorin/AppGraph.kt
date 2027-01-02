@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -110,6 +111,7 @@ import io.github.egt17baa.egtkorin.files.WatchedFolders
 import io.github.egt17baa.egtkorin.files.WatchedRoot
 import io.github.egt17baa.egtkorin.filter.FilterController
 import io.github.egt17baa.egtkorin.filter.FilterStatus
+import io.github.egt17baa.egtkorin.filter.PrivateDnsServer
 import io.github.egt17baa.egtkorin.filter.UserException
 import io.github.egt17baa.egtkorin.filter.reportStuckFilter
 import io.github.egt17baa.egtkorin.lists.AndroidAssetSource
@@ -1057,6 +1059,11 @@ class AppGraph(
 
     /** What the DNS filter is doing; written by the VPN service, read through [filter]. */
     val filterStatus = FilterStatus()
+
+    /** Whether the phone has a private DNS server set: the filter's service and home ask it. */
+    val privateDnsServer: PrivateDnsServer by lazy {
+        PrivateDnsServer(appContext.getSystemService(ConnectivityManager::class.java), appContext.contentResolver)
+    }
 
     /** The process's only filter controller (start, stop, pause, categories, exceptions). */
     val filter: FilterController by lazy { FilterController(appContext, this) }

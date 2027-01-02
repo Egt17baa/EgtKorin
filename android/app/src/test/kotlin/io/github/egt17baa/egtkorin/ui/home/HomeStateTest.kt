@@ -116,6 +116,17 @@ class HomeStateTest {
         assertEquals(Shield.PrivateDns, state(FilterState.Active(emptySet()), bypass = StrictPrivateDns.YES).shield)
     }
 
+    /** The phone's own setting is enough, whatever the filter's service has heard. */
+    @Test
+    fun `a private DNS server set on the phone is never Protected`() {
+        for (heard in StrictPrivateDns.entries) {
+            val set = state(FilterState.Active(emptySet()), bypass = heard).copy(privateDnsServerSet = true)
+            assertEquals(Shield.PrivateDns, set.shield)
+            val filterCards = set.modules.filter { it.kind.category != null }
+            assertTrue("$filterCards", filterCards.none { it.status == ModuleStatus.Active })
+        }
+    }
+
     /** Private DNS that could not be read may be strict: nothing then claims that the filter sees the DNS. */
     @Test
     fun `private DNS not known is an unknown shield while filtering, and no filter card is Active`() {

@@ -42,6 +42,7 @@ class HomeViewModelTest {
     private val apps = FakeAppsSources()
     private val written = mutableListOf<String>()
     private var writeFails = false
+    private var serverSet = false
     private var resumeAnswer = true
 
     private fun sources(
@@ -57,6 +58,7 @@ class HomeViewModelTest {
         { now },
         listsIncomplete = incomplete,
         stored = stored,
+        privateDnsServerSet = { serverSet },
         acceptFilterNotice = {
             check(!writeFails) { "datastore" }
             settings.value = settings.value.copy(filterNoticeAccepted = true)
@@ -126,6 +128,28 @@ class HomeViewModelTest {
             testScheduler.advanceUntilIdle()
             assertEquals(Shield.PrivateDns, vm.state.value.shield)
             assertTrue(vm.state.value.operatorFallback)
+            vm.close()
+        }
+
+    /** Before the filter is ever turned on, and again on coming back from the phone's settings. */
+    @Test
+    fun `a private DNS server set on the phone is known with the filter off`() =
+        runTest {
+            serverSet = true
+            val vm = viewModel()
+            testScheduler.advanceUntilIdle()
+            assertEquals(Shield.Off, vm.state.value.shield)
+            assertTrue(vm.state.value.privateDnsServerSet)
+
+            serverSet = false
+            vm.refresh()
+            testScheduler.advanceUntilIdle()
+            assertFalse(vm.state.value.privateDnsServerSet)
+
+            serverSet = true
+            vm.visible(true)
+            testScheduler.advanceTimeBy(60_001)
+            assertTrue("while it is being looked at", vm.state.value.privateDnsServerSet)
             vm.close()
         }
 

@@ -45,7 +45,7 @@
     <string name="filter_retrying">Sin filtrar, reintentando…</string>
     <string name="filter_fallback">La protección está detenida por un error; tienes internet sin filtrar</string>
     <string name="filter_error">La protección se ha detenido por un error</string>
-    <string name="filter_private_dns">El DNS privado está activado: el filtro no se aplica</string>
+    <string name="filter_private_dns">El DNS privado está activado: el filtro no se aplica. Ponlo en «Automático» en los ajustes de red</string>
     <string name="action_pause_15m">Pausar 15 min</string>
     <string name="action_pause_1h">Pausar 1 h</string>
     <string name="action_pause_until">Hasta reactivar</string>
@@ -68,7 +68,9 @@
     <string name="shield_detail_disabled">Desactivado por ti: %1$s</string>
     <string name="shield_detail_not_ready">Aún no disponible (las listas se están preparando): %1$s</string>
     <string name="shield_private_dns">El DNS privado está activado</string>
-    <string name="shield_detail_private_dns">Android envía el DNS a otro servidor y el filtro no lo ve. Pon el DNS privado en «Desactivado» o «Automático» en los ajustes de red.</string>
+    <string name="shield_detail_private_dns">Tu móvil tiene puesto un servidor de DNS privado: Android le pregunta a él y el filtro no ve nada. Algunas apps pueden quedarse sin conexión. Pon el DNS privado en «Automático» o «Desactivado» en los ajustes de red.</string>
+    <string name="private_dns_server_set">Tu móvil tiene puesto un servidor de DNS privado. Con él, el filtro no puede bloquear nada y, con la protección encendida, algunas apps pueden quedarse sin conexión. Pon el DNS privado en «Automático» o «Desactivado» en los ajustes de red.</string>
+    <string name="action_network_settings">Abrir los ajustes de red</string>
     <string name="shield_paused">Protección en pausa</string>
     <string name="shield_detail_retrying">El filtro DNS ha fallado y se reinicia en un momento. Mientras tanto, internet funciona sin filtrar.</string>
     <string name="shield_detail_retry">Desactiva y vuelve a activar la protección para intentarlo de nuevo.</string>

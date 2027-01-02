@@ -4,6 +4,7 @@ package io.github.egt17baa.egtkorin.ui.home
 
 import io.github.egt17baa.egtkorin.filter.ENGINE_UNAVAILABLE_REASON
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.filter.PrivateDnsServer
 import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
@@ -199,6 +200,8 @@ data class HomeState(
     val checking: Boolean = true,
     val filter: FilterState = FilterState.Off,
     val privateDnsBypass: StrictPrivateDns = StrictPrivateDns.NO,
+    /** A private DNS server is set on the phone ([PrivateDnsServer]), with the filter on or off. */
+    val privateDnsServerSet: Boolean = false,
     val operatorFallback: Boolean = false,
     val settings: Settings = Settings(),
     /** The date of the oldest installed list (seconds), null while none are installed or it is unknown. */
@@ -341,6 +344,10 @@ data class HomeState(
             is FilterState.Active -> activeShield(f.missing, f.noList)
         }
 
+    /** What the filter says of private DNS, or the phone itself: either is enough for a yes. */
+    val bypass: StrictPrivateDns
+        get() = if (privateDnsServerSet) StrictPrivateDns.YES else privateDnsBypass
+
     private fun activeShield(
         missing: Set<FilterCategory>,
         noList: Set<FilterCategory>,
@@ -355,11 +362,11 @@ data class HomeState(
         val notKnownWhole = if (listsIncomplete == null) filtering else emptySet()
         val whole = incomplete.isEmpty() && notKnownWhole.isEmpty()
         return when {
-            privateDnsBypass == StrictPrivateDns.YES -> {
+            bypass == StrictPrivateDns.YES -> {
                 Shield.PrivateDns
             }
 
-            privateDnsBypass == StrictPrivateDns.UNKNOWN -> {
+            bypass == StrictPrivateDns.UNKNOWN -> {
                 Shield.Unknown
             }
 
@@ -426,7 +433,7 @@ data class HomeState(
                 val active = filter as? FilterState.Active
                 // Strict private DNS (A-I8), or not known: Android may send DNS elsewhere, past the filter.
                 val current = listsCurrent && loadedAge == ListsAgeState.CURRENT
-                val unseen = privateDnsBypass != StrictPrivateDns.NO
+                val unseen = bypass != StrictPrivateDns.NO
                 val status =
                     when {
                         failed || active == null || !enabled || unseen -> ModuleStatus.NotActive

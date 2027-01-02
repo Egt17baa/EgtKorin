@@ -193,6 +193,35 @@ class FilterEndToEndTest {
     }
 
     /**
+     * As a phone that has always had a private DNS server: set before the filter starts, and out of reach. It is known
+     * with the filter off, and the filter never says that it is on without saying this.
+     */
+    @Test
+    fun a_private_dns_server_set_before_the_start_is_never_just_active() {
+        val mode = E2e.shell("settings get global private_dns_mode").trim()
+        val specifier = E2e.shell("settings get global private_dns_specifier").trim()
+        try {
+            E2e.shell("settings put global private_dns_specifier dns.invalid")
+            E2e.shell("settings put global private_dns_mode hostname")
+            E2e.waitUntil("known with the filter off", STATE_TIMEOUT_MS, diagnose = ::diagnostics) {
+                graph.privateDnsServer.isSet()
+            }
+            val (inSettings, onANetwork) = graph.privateDnsServer.run { inSettings() to onANetwork() }
+            E2e.log("private DNS server: in the settings=$inSettings, on a network=$onANetwork")
+            assertTrue("the phone's setting is not readable", inSettings)
+            graph.filter.start()
+            waitForState("filter active") { it is FilterState.Active }
+            assertEquals(StrictPrivateDns.YES, graph.filterStatus.privateDnsBypass.value)
+        } finally {
+            restore("private_dns_mode", mode)
+            restore("private_dns_specifier", specifier)
+        }
+        E2e.waitUntil("bypass cleared", STATE_TIMEOUT_MS, diagnose = ::diagnostics) {
+            graph.filterStatus.privateDnsBypass.value == StrictPrivateDns.NO
+        }
+    }
+
+    /**
      * Final review I5: «Operador» on Android 17+ without `ACCESS_LOCAL_NETWORK`, as in the release and prueba
      * builds (which do not declare it). The emulator network's DNS (10.0.2.3) is a private address: if local
      * network protection refused the engine's packets to it, every allowed name would get SERVFAIL and the

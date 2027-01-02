@@ -14,7 +14,10 @@ import io.github.egt17baa.egtkorin.safeLog
 import kotlinx.coroutines.flow.StateFlow
 import java.net.InetAddress
 
-/** Whether private DNS is strict (a server name is set and active): Android then sends the DNS past the filter. */
+/**
+ * Whether private DNS is strict (a server name is set): Android then sends the DNS past the filter, or nowhere if that
+ * server cannot be reached.
+ */
 enum class StrictPrivateDns {
     NO,
     YES,
@@ -24,11 +27,11 @@ enum class StrictPrivateDns {
     ;
 
     companion object {
-        /** From the network's private DNS state (`isPrivateDnsActive`, server name). */
-        fun of(
-            active: Boolean,
-            serverName: String?,
-        ): StrictPrivateDns = if (active && !serverName.isNullOrEmpty()) YES else NO
+        /**
+         * From the network's private DNS server name. Android gives one in strict mode only, so the name alone is a
+         * yes: `isPrivateDnsActive` may say that it is not in use.
+         */
+        fun of(serverName: String?): StrictPrivateDns = if (serverName.isNullOrEmpty()) NO else YES
     }
 }
 
@@ -114,6 +117,8 @@ class PrivateDnsMonitor(
     /** A debug build: its log says which DNS servers the network has; any other says only how many. */
     private val debug: Boolean = BuildConfig.DEBUG,
     private val elapsedMs: () -> Long = SystemClock::elapsedRealtime,
+    /** The phone's own setting, besides what its default network says. */
+    private val server: PrivateDnsServer = PrivateDnsServer(connectivity) { null },
 ) {
     val network: StateFlow<DefaultNetwork> = tracker.network
 
@@ -127,6 +132,10 @@ class PrivateDnsMonitor(
     /** Between [start] and [stop]. */
     @Volatile
     private var running = false
+
+    /** A network carried the name of a private DNS server when they were last looked at ([lookForServer]). */
+    @Volatile
+    private var serverOnNetwork = false
 
     /** When (by [elapsedMs]) private DNS was last read with no report ([start], [readAgain]). */
     private var readAtMs = 0L
@@ -158,6 +167,7 @@ class PrivateDnsMonitor(
     private val physicalCallback =
         object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                contained { lookForServer() }
                 contained { onPhysicalChange() }
             }
 
@@ -165,6 +175,7 @@ class PrivateDnsMonitor(
                 network: Network,
                 linkProperties: LinkProperties,
             ) {
+                contained { lookForServer() }
                 contained { onPhysicalChange() }
             }
 
@@ -176,6 +187,7 @@ class PrivateDnsMonitor(
             }
 
             override fun onLost(network: Network) {
+                contained { lookForServer() }
                 contained { onPhysicalChange() }
             }
         }
@@ -187,6 +199,7 @@ class PrivateDnsMonitor(
      * known.
      */
     fun start() {
+        lookForServer()
         val cm = connectivity ?: return tracker.onPrivateDns(StrictPrivateDns.UNKNOWN)
         running = true
         readAtMs = elapsedMs()
@@ -228,9 +241,11 @@ class PrivateDnsMonitor(
     /**
      * While private DNS is not known, one more read each [READ_AGAIN_MS] at most (the service's tick calls this while
      * the phone is awake): Android may report nothing more of a network until it is left. Reports that were refused at
-     * [start] are asked for again first. Nothing is read while it is known.
+     * [start] are asked for again first. Nothing is read of the network while it is known; the phone's own setting,
+     * each time: nobody reports its change.
      */
     fun readAgain() {
+        if (running) tracker.onServerSet(server.inSettings() || serverOnNetwork)
         val now = elapsedMs()
         val due = running && now - readAtMs >= READ_AGAIN_MS
         if (tracker.value.privateDnsStrict != StrictPrivateDns.UNKNOWN || !due) return
@@ -261,6 +276,7 @@ class PrivateDnsMonitor(
         network: Network?,
         properties: LinkProperties?,
     ) {
+        lookForServer()
         val strict = ifFollowed(strictOf(properties))
         tracker.onPrivateDns(strict)
         if (network != null && properties != null) {
@@ -272,7 +288,7 @@ class PrivateDnsMonitor(
     private fun strictOf(properties: LinkProperties?): StrictPrivateDns {
         var strict = StrictPrivateDns.UNKNOWN
         contained {
-            properties?.let { strict = StrictPrivateDns.of(it.isPrivateDnsActive, it.privateDnsServerName) }
+            properties?.let { strict = StrictPrivateDns.of(it.privateDnsServerName) }
         }
         return strict
     }
@@ -304,7 +320,14 @@ class PrivateDnsMonitor(
         }
     }
 
+    /** Before anything else of a report is published: a server that is set is never «no» for a moment. */
+    private fun lookForServer() {
+        serverOnNetwork = server.onANetwork()
+        tracker.onServerSet(server.inSettings() || serverOnNetwork)
+    }
+
     private fun onDefaultLost() {
+        lookForServer()
         val before = tracker.value
         val chosen = tracker.onDefaultLost()
         if (chosen != before) Log.i(TAG, "default network lost: strict private DNS warning cleared")

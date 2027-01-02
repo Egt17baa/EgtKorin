@@ -176,6 +176,17 @@ abstract class FilterFirstStartTest(
         }
     }
 
+    @Test
+    fun a_private_dns_server_is_said_before_the_filter_is_turned_on() {
+        show()
+        val warning = str(R.string.private_dns_server_set)
+        flip()
+        inDialog(warning).assertDoesNotExist()
+        state = state.copy(privateDnsServerSet = true)
+        rule.waitForIdle()
+        rule.assertWhole(warning, inDialog(warning).performScrollTo())
+    }
+
     /** Settings that were not read name no outgoing DNS: what is shown instead of them is not what was chosen. */
     @Test
     fun with_settings_not_read_it_names_no_dns() {

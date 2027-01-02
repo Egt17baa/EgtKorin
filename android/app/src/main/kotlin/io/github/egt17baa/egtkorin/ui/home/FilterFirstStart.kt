@@ -39,6 +39,7 @@ fun askingFilterNotice(
     if (asking) {
         FilterFirstStartDialog(
             state.settings.upstream.takeIf { state.upstreamKnown },
+            privateDnsServerSet = state.privateDnsServerSet,
             onConfirm = {
                 asking = false
                 actions.onFilterNoticeAccepted()
@@ -53,12 +54,14 @@ fun askingFilterNotice(
 /**
  * Before the filter is turned on for the first time, and before Android asks for the VPN: what the filter sees, and
  * that what it lets through goes to [upstream] without encryption (null: the chosen one could not be read).
+ * With a private DNS server set on the phone ([privateDnsServerSet]) that comes first: the filter will see nothing.
  * Only the first button goes on, and neither takes a touch through another app's window. The text scrolls: the
  * buttons stay in sight with the largest letter.
  */
 @Composable
 private fun FilterFirstStartDialog(
     upstream: Upstream?,
+    privateDnsServerSet: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -78,6 +81,7 @@ private fun FilterFirstStartDialog(
         title = { Text(stringResource(R.string.filter_first_start_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (privateDnsServerSet) Text(stringResource(R.string.private_dns_server_set))
                 Text(
                     if (upstream == null) {
                         stringResource(R.string.filter_first_start_text_unknown_dns)

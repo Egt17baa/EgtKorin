@@ -59,6 +59,8 @@ class HomeSources(
     val files: FilesAccess = FilesAccess(),
     /** The kinds of the installed lists that came out incomplete (`ActiveLists.incomplete`); null: not known. */
     val listsIncomplete: () -> Set<String>? = { null },
+    /** [io.github.egt17baa.egtkorin.filter.PrivateDnsServer.isSet]. */
+    val privateDnsServerSet: () -> Boolean = { false },
     /** Writes `Settings.filterNoticeAccepted`. */
     val acceptFilterNotice: suspend () -> Unit = {},
     /**
@@ -129,6 +131,10 @@ class HomeViewModel(
                     )
                 }
             }
+        }
+        scope.launch {
+            // Also with the filter off: it is said before it is turned on. Read again on coming back from the settings.
+            refreshes.onStart { emit(Unit) }.collect { readPrivateDnsServer() }
         }
         // The app scanner: never throws (appsModule contains its failures); canPost is read again on every refresh.
         scope.launch {
@@ -274,10 +280,16 @@ class HomeViewModel(
                 scope.launch {
                     while (true) {
                         delay(CLOCK_TICK_MS)
+                        readPrivateDnsServer()
                         mutableState.update { it.copy(nowMs = sources.clock()) }
                     }
                 }
             }
+    }
+
+    private fun readPrivateDnsServer() {
+        val set = sources.privateDnsServerSet()
+        mutableState.update { it.copy(privateDnsServerSet = set) }
     }
 
     private fun checkEngine() {
@@ -307,6 +319,7 @@ class HomeViewModel(
         ) { f, _, o, _ ->
             val bypass = filter.privateDnsBypass.value
             val loaded = filter.listsLoadedAtUnix.value
+            readPrivateDnsServer()
             mutableState.update {
                 it.copy(
                     filter = f,

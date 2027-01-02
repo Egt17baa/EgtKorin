@@ -7,6 +7,7 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.provider.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -145,6 +146,84 @@ class PrivateDnsMonitorTest {
         FlakyLinkProperties.strict = false
         report()
         assertEquals("read again", StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
+    }
+
+    /** A server that is set but not in use, for instance out of reach: the filter must not be taken for good. */
+    @Test
+    @Config(shadows = [FlakyLinkProperties::class])
+    fun `a private DNS server that is set but not in use is still strict`() {
+        FlakyLinkProperties.strict = true
+        FlakyLinkProperties.active = false
+        val monitor = PrivateDnsMonitor(cm)
+        monitor.start()
+        assertEquals(StrictPrivateDns.YES, monitor.network.value.privateDnsStrict)
+    }
+
+    /** What the phone's own setting says, for a monitor whose networks say nothing of private DNS. */
+    private var mode: String? = null
+
+    private fun monitorOfSetting() = PrivateDnsMonitor(cm, server = PrivateDnsServer(cm) { mode })
+
+    /** Set since before the filter: the networks may say nothing of it, in any state they are. */
+    @Test
+    fun `a server in the phone's setting is strict whatever the networks say, and none of them too`() {
+        mode = "hostname"
+        val monitor = monitorOfSetting()
+        monitor.start()
+        assertEquals("before any report", StrictPrivateDns.YES, monitor.network.value.privateDnsStrict)
+        report()
+        assertEquals("a report without it", StrictPrivateDns.YES, monitor.network.value.privateDnsStrict)
+        val network = checkNotNull(cm.activeNetwork)
+        shadowOf(cm).networkCallbacks.forEach { it.onLost(network) }
+        assertEquals("no network", StrictPrivateDns.YES, monitor.network.value.privateDnsStrict)
+    }
+
+    @Test
+    fun `a change of the phone's setting is seen at the next tick, both ways, with no report`() {
+        val monitor = monitorOfSetting()
+        monitor.start()
+        for ((set, strict) in listOf("hostname" to StrictPrivateDns.YES, "opportunistic" to StrictPrivateDns.NO)) {
+            mode = set
+            monitor.readAgain()
+            assertEquals(set, strict, monitor.network.value.privateDnsStrict)
+        }
+    }
+
+    /** With Wi-Fi and mobile data at once only one of them may carry the name. */
+    @Test
+    fun `a server on a network that is not the default one is strict`() {
+        val other = cm.allNetworks.first { it != cm.activeNetwork }
+        val named = LinkProperties()
+        LinkProperties::class.java
+            .getMethod("setPrivateDnsServerName", String::class.java)
+            .invoke(named, "dns.example")
+        shadowOf(cm).setLinkProperties(other, named)
+        val monitor = PrivateDnsMonitor(cm)
+        monitor.start()
+        assertEquals(StrictPrivateDns.YES, monitor.network.value.privateDnsStrict)
+
+        shadowOf(cm).setLinkProperties(other, LinkProperties())
+        report()
+        assertEquals("no longer", StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
+    }
+
+    @Test
+    fun `a setting that cannot be read adds nothing, and is said once in the log`() {
+        val server = PrivateDnsServer(cm) { throw SecurityException("refused") }
+        val monitor = PrivateDnsMonitor(cm, server = server)
+        monitor.start()
+        repeat(3) { monitor.readAgain() }
+        assertEquals(StrictPrivateDns.NO, monitor.network.value.privateDnsStrict)
+        assertEquals(1, ShadowLog.getLogs().count { "private DNS setting" in it.msg })
+    }
+
+    @Test
+    fun `the setting is read from Android's own`() {
+        val resolver = RuntimeEnvironment.getApplication().contentResolver
+        for ((set, strict) in mapOf("hostname" to true, "opportunistic" to false, "off" to false)) {
+            Settings.Global.putString(resolver, "private_dns_mode", set)
+            assertEquals(set, strict, PrivateDnsServer(cm, resolver).isSet())
+        }
     }
 
     @Test
@@ -350,15 +429,15 @@ class FlakyLinkProperties {
     @RealObject private lateinit var real: LinkProperties
 
     @Implementation
-    fun isPrivateDnsActive(): Boolean {
+    fun isPrivateDnsActive(): Boolean = strict && active
+
+    @Implementation
+    fun getPrivateDnsServerName(): String? {
         reads++
         duringRead()
         check(!privateDnsFails) { "unreadable" }
-        return strict
+        return "dns.example".takeIf { strict }
     }
-
-    @Implementation
-    fun getPrivateDnsServerName(): String? = "dns.example".takeIf { strict }
 
     @Implementation
     fun getDnsServers(): List<InetAddress> {
@@ -368,6 +447,9 @@ class FlakyLinkProperties {
 
     companion object {
         var strict = false
+
+        /** Strict, but Android does not say that it is in use. */
+        var active = true
         var privateDnsFails = false
         var serversFail = false
         var reads = 0
@@ -379,6 +461,7 @@ class FlakyLinkProperties {
             reads = 0
             duringRead = {}
             strict = false
+            active = true
             privateDnsFails = false
             serversFail = false
         }

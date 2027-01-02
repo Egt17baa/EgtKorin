@@ -100,6 +100,7 @@ class MainActivity :
                     ),
                 files = filesAccess(graph),
                 listsIncomplete = { graph.listsStore.trusted()?.incomplete },
+                privateDnsServerSet = graph.privateDnsServer::isSet,
                 acceptFilterNotice = { graph.settings.update { it.copy(filterNoticeAccepted = true) } },
             )
         }

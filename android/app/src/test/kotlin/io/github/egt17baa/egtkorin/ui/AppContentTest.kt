@@ -57,6 +57,7 @@ import io.github.egt17baa.egtkorin.files.ParsedAnalysis
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.StalkerwareFileAnswer
+import io.github.egt17baa.egtkorin.lists.UpdateRequest
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.report.ReportSaver
 import io.github.egt17baa.egtkorin.report.ReportSources
@@ -109,10 +110,12 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import android.provider.Settings as AndroidSettings
 
 /** No `MainActivity` and no `AppGraph` (decisions D5): the real navigation over view models on fakes. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "es", shadows = [RecentsScreenshotShadow::class])
+@Suppress("LargeClass") // One test per way through the screens, over the same fakes.
 class AppContentTest {
     @get:Rule
     val rule = createComposeRule()
@@ -122,6 +125,7 @@ class AppContentTest {
     private val stored = scanRow("com.example.stored")
     private val watcher = hiddenRow().copy(packageName = WATCHER)
     private val homeSettings = MemorySettings()
+    private var serverSet = false
     private val home =
         HomeViewModel(
             NativeLoader {},
@@ -131,6 +135,7 @@ class AppContentTest {
                 flowOf(null),
                 { null },
                 { 0L },
+                privateDnsServerSet = { serverSet },
                 listsIncomplete = { emptySet() },
                 acceptFilterNotice = { homeSettings.update { it.copy(filterNoticeAccepted = true) } },
                 appScan = AppScanAccess(FakeAppsSources().sources(), {}, { true }, { true }),
@@ -203,6 +208,7 @@ class AppContentTest {
         PickedResultViewModel(scans, Dispatchers.Unconfined)
     }
     private var launched = 0
+    private var lastLaunched: Intent? = null
     private var starts = 0
     private val reports =
         ReportSaver(
@@ -258,7 +264,14 @@ class AppContentTest {
             activity = LocalActivity.current
             systemBack = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
             CompositionLocalProvider(LocalLifecycleOwner provides owner, LocalSaveableStateRegistry provides saved) {
-                val screens = SystemScreenUi({ launched++ }, missing)
+                val screens =
+                    SystemScreenUi(
+                        {
+                            launched++
+                            lastLaunched = it
+                        },
+                        missing,
+                    )
                 val browser = SystemScreenUi({ pages += it }, refused = noBrowser)
                 AppContent(models, ProtectionSwitch(gate, { starts++ }, {}), {}, requests, screens, browser = browser)
             }
@@ -643,6 +656,16 @@ class AppContentTest {
         }
     }
 
+    /** With the filter off, as it is the first time: the warning is there, and its button opens the phone's screen. */
+    @Test
+    fun a_private_dns_server_on_the_phone_leads_to_its_network_settings() {
+        serverSet = true
+        home.refresh()
+        show()
+        rule.onNodeWithText("Abrir los ajustes de red").performScrollTo().performClick()
+        assertEquals(AndroidSettings.ACTION_WIRELESS_SETTINGS, lastLaunched?.action)
+    }
+
     /** Each opens its page in the browser, and only when it is tapped; the screens of Android have no part in it. */
     @Test
     fun the_settings_lead_to_the_two_legal_pages_in_the_browser() {
@@ -813,7 +836,11 @@ private object NoLists : ListsStatus {
 
     override fun installedListsAtUnix(): Long? = null
 
-    override fun updateNow() = Unit
+    override val request = MutableStateFlow(UpdateRequest.NONE)
+
+    override suspend fun updateNow() = Unit
+
+    override fun forgetWaiting() = Unit
 }
 
 /** Every file is in the list of spy apps. */

@@ -339,6 +339,31 @@ class HomeScreenTest {
         show(state(bypass = StrictPrivateDns.YES))
         rule.onNodeWithText("El DNS privado está activado").assertExists()
         rule.onNodeWithText("Protección activa").assertDoesNotExist()
+        rule.onNodeWithText("Algunas apps pueden quedarse sin conexión", substring = true).assertExists()
+        rule.onNodeWithText("Abrir los ajustes de red").assertExists()
+    }
+
+    /** Before turning it on, and with any other thing the shield says: what it does, and the way to change it. */
+    @Test
+    fun `a private DNS server set on the phone is said whatever the shield says`() {
+        var opened = 0
+        val warning = "algunas apps pueden quedarse sin conexión"
+        val threat = state(apps = PROTECTING.copy(knownMalware = 1)).copy(privateDnsServerSet = true)
+        var home by mutableStateOf(threat)
+        val actions = HomeActions(onNetworkSettings = { opened++ })
+        rule.setContent { AuroraTheme { HomeScreen(home, actions = actions, notice = HomeNotice()) } }
+        val states = listOf(FilterState.Off, FilterState.Starting, FilterState.Paused(42), FilterState.Fallback)
+        for (shown in listOf(threat) + states.map { state(it).copy(privateDnsServerSet = true) }) {
+            home = shown
+            rule.waitForIdle()
+            rule.onNodeWithText(warning, substring = true).assertExists()
+            rule.onNodeWithText("Abrir los ajustes de red").performScrollTo().performClick()
+        }
+        assertEquals(1 + states.size, opened)
+        home = state(FilterState.Off)
+        rule.waitForIdle()
+        rule.onNodeWithText(warning, substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Abrir los ajustes de red").assertDoesNotExist()
     }
 
     @Test

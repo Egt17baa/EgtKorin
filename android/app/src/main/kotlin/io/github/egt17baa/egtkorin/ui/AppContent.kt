@@ -3,6 +3,7 @@
 package io.github.egt17baa.egtkorin.ui
 
 import android.content.Intent
+import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -221,6 +222,7 @@ private fun HomeRoute(
             onResume = vm::resume,
             onOpen = { navigate(Screen(it)) },
             onNotificationSettings = openNotificationSettings,
+            onNetworkSettings = { launch(Intent(Settings.ACTION_WIRELESS_SETTINGS)) },
             files =
                 FilesTabActions(
                     onRealtime = vm::setRealtimeWatch,

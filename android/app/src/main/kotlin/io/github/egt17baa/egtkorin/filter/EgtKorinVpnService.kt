@@ -81,7 +81,7 @@ class EgtKorinVpnService :
         // A block notice names the lists the filter has loaded, not the installed ones (review M-10).
         notifications = FilterNotifications(this) { if (::runner.isInitialized) runner.loadedLists else null }
         val cm = getSystemService(ConnectivityManager::class.java)
-        monitor = PrivateDnsMonitor(cm)
+        monitor = PrivateDnsMonitor(cm, server = graph.privateDnsServer)
         vpnNetwork =
             VpnNetworkWatch(
                 cm,

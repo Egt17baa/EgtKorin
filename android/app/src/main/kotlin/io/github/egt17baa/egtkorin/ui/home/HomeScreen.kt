@@ -90,6 +90,8 @@ class HomeActions(
     val onResume: () -> Unit = {},
     val onOpen: (Route) -> Unit = {},
     val onNotificationSettings: () -> Unit = {},
+    /** The phone's network settings, where private DNS is. */
+    val onNetworkSettings: () -> Unit = {},
     /** The Files tab (Task 23); its switch, like the module tile, goes through [onModule] after the consent. */
     val files: FilesTabActions = FilesTabActions(),
 )
@@ -265,6 +267,7 @@ private fun withConsents(
         onResume = actions.onResume,
         onOpen = actions.onOpen,
         onNotificationSettings = actions.onNotificationSettings,
+        onNetworkSettings = actions.onNetworkSettings,
         files =
             FilesTabActions(
                 onEnabled = { onModule(ModuleKind.Files, it) },

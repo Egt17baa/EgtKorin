@@ -53,6 +53,12 @@ class DefaultNetworkTracker {
     val value: DefaultNetwork get() = published.value
 
     private var reported: DefaultNetwork? = null
+
+    /** What the default network said last of its private DNS. */
+    private var own = StrictPrivateDns.NO
+
+    /** A private DNS server is set on the phone ([PrivateDnsServer]), whatever the default network says. */
+    private var serverSet = false
     private var vpn: Boolean? = false
 
     /** How many reports of the default network came so far; one more read is only worth what none came after. */
@@ -70,8 +76,8 @@ class DefaultNetworkTracker {
         reports++
         this.reported = reported
         this.vpn = vpn
-        published.value = DefaultNetwork.next(published.value, reported, getter, vpn, underlying)
-        return published.value
+        own = reported.privateDnsStrict
+        return publish(DefaultNetwork.next(published.value, reported, getter, vpn, underlying))
     }
 
     /**
@@ -81,8 +87,20 @@ class DefaultNetworkTracker {
     @Synchronized
     fun onPrivateDns(strict: StrictPrivateDns) {
         reports++
-        reported = reported?.copy(privateDnsStrict = strict)
-        published.value = published.value.copy(privateDnsStrict = strict)
+        own = strict
+        publish(published.value)
+    }
+
+    /** A private DNS server is set on the phone, or no longer: with one set the answer is yes and nothing else. */
+    @Synchronized
+    fun onServerSet(set: Boolean) {
+        serverSet = set
+        publish(published.value)
+    }
+
+    private fun publish(network: DefaultNetwork): DefaultNetwork {
+        published.value = network.copy(privateDnsStrict = if (serverSet) StrictPrivateDns.YES else own)
+        return published.value
     }
 
     /**
@@ -106,9 +124,8 @@ class DefaultNetworkTracker {
     @Synchronized
     fun onDefaultLost(): DefaultNetwork {
         reports++
-        reported = reported?.copy(privateDnsStrict = StrictPrivateDns.NO)
-        published.value = published.value.copy(privateDnsStrict = StrictPrivateDns.NO)
-        return published.value
+        own = StrictPrivateDns.NO
+        return publish(published.value)
     }
 
     /**
@@ -120,7 +137,6 @@ class DefaultNetworkTracker {
     fun onPhysicalChange(underlying: () -> DefaultNetwork?): DefaultNetwork? {
         val last = reported?.takeIf { vpn == true } ?: return null
         val dns = underlying()
-        published.value = DefaultNetwork.next(published.value, last, getter = null, vpn = true, underlying = dns)
-        return published.value
+        return publish(DefaultNetwork.next(published.value, last, getter = null, vpn = true, underlying = dns))
     }
 }

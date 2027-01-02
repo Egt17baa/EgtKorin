@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.ui.MIN_TOUCH
 import io.github.egt17baa.egtkorin.ui.ObscuredTouchNote
 import io.github.egt17baa.egtkorin.ui.Route
@@ -87,6 +88,9 @@ fun ShieldCard(
                 Text(stringResource(R.string.files_shield_open_list), color = text)
             }
         }
+        if (state.bypass == StrictPrivateDns.YES) {
+            PrivateDnsHint(said = state.shield == Shield.PrivateDns, actions.onNetworkSettings)
+        }
         // Not before the settings are read: what the notice of the first time asks and says is in them.
         val ready = !state.checking && (state.settingsRead || state.settingsFailed)
         ProtectionToggle(state.settings.filterEnabled, enabled = ready, onToggle = actions.onToggle)
@@ -115,6 +119,30 @@ private fun ShieldSummary(state: HomeState) {
             Text(it, color = text, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
         }
         version?.let { Text(it, color = text, style = MaterialTheme.typography.labelMedium) }
+    }
+}
+
+/**
+ * A private DNS server is set: above the switch, so that it is read before turning it on. Only the way to the phone's
+ * settings when the shield has [said] it already.
+ */
+@Composable
+private fun PrivateDnsHint(
+    said: Boolean,
+    onNetworkSettings: () -> Unit,
+) {
+    val text = LocalAuroraColors.current.onGlass(GlassLevel.Medium)
+    if (!said) {
+        Text(
+            stringResource(R.string.private_dns_server_set),
+            color = text,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+    OutlinedButton(onClick = onNetworkSettings, modifier = Modifier.fillMaxWidth().heightIn(min = MIN_TOUCH)) {
+        Text(stringResource(R.string.action_network_settings), color = text)
     }
 }
 

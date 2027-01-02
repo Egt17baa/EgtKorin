@@ -664,7 +664,7 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   (de Wi-Fi a datos, otro DNS), un segundo aviso sigue las redes no VPN con internet (disponible, cambio de
   propiedades o capacidades, pérdida) y, mientras la red por defecto informada sea nuestra VPN, vuelve a elegir
   así los DNS del operador; un cambio de capacidades de la propia red por defecto (los transportes de nuestra
-  VPN siguen a la red sobre la que va) dispara la misma elección. Solo entonces se recorren todas las redes:
+  VPN siguen a la red sobre la que va) dispara la misma elección. Solo entonces se recorren todas las redes para los DNS del operador:
   con una red por defecto física, o sin ningún aviso aún, esos avisos no cuestan nada. El DNS privado estricto
   sigue siendo el del último aviso de la red por defecto. Ambos avisos se dan de baja en `stop()`. La lectura
   inicial (`start()`) sigue el mismo camino; `start()` da tres pasos, cada uno contenido por separado (registrar
@@ -683,12 +683,19 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   defecto, así que no apaga un filtro encendido (M5; la interfaz sigue usando `settings`, que sí los emite).
 - **Pausa**: `paused: true` sin cerrar el túnel; alarma inexacta (`setAndAllowWhileIdle`, sin permiso de alarmas
   exactas) a `NotificationActionReceiver`, y el tic de 1 s reanuda en cuanto vence si el móvil está despierto.
-- **DNS privado estricto** (`PrivateDnsMonitor`): `isPrivateDnsActive` con nombre de servidor en la
-  red por defecto ⇒ `privateDnsBypass` y la notificación lo dice. El modo automático no cuenta: sus consultas van
-  a los servidores del túnel. Son tres valores: sí, no y no se sabe (`StrictPrivateDns`). Se lee lo primero y por
-  separado en cada aviso de la red; si no se puede leer, no se sabe, y nunca vale lo de la red anterior. Sin red, no.
-  Mientras no se sabe, el tic del servicio lo vuelve a leer una vez por minuto, con el móvil despierto, y antes vuelve a
-  pedir los avisos de la red por defecto si Android los rechazó; sabido, no se lee nada más hasta el aviso siguiente.
+- **DNS privado estricto** (`PrivateDnsMonitor`, `PrivateDnsServer`): basta una de tres cosas: el ajuste del propio
+  móvil (`private_dns_mode` en `hostname`), un nombre de servidor en cualquiera de sus redes, o ese nombre en la red
+  por defecto, diga lo que diga `isPrivateDnsActive` (Android solo da el nombre en modo estricto; un servidor puesto
+  pero inalcanzable no es un «no») ⇒ `privateDnsBypass` y la notificación lo dice. El ajuste se mira en cada tic del
+  servicio (1 s); si no se puede leer, no añade nada. La pantalla de inicio lo mira también con el filtro apagado: lo
+  dice encima del interruptor y en la ventana del primer arranque, con el botón que abre los ajustes de red, y avisa
+  de que con el filtro encendido algunas apps pueden quedarse sin conexión (Android no da por buena la red si no llega
+  a ese servidor). El modo automático no cuenta: sus consultas van a los servidores del túnel. Son tres valores: sí,
+  no y no se sabe (`StrictPrivateDns`). Se lee lo primero y por separado en cada aviso de la red; si no se puede leer,
+  no se sabe, y nunca vale lo de la red anterior. Sin red, no, salvo que
+  el ajuste lo tenga puesto. Mientras no se sabe, el tic del servicio lo vuelve a
+  leer una vez por minuto, con el móvil despierto, y antes vuelve a pedir los avisos de la red por defecto si Android
+  los rechazó; sabido, no se lee nada más de la red hasta el aviso siguiente.
   Mientras se filtra sin saberlo, el escudo es `Unknown` y la notificación dice que no se pudo leer el estado.
 - **Registro del sistema** (`PrivateDnsMonitor`): fuera de una compilación de depuración dice cuántos servidores DNS
   hay, nunca cuáles.
@@ -1052,7 +1059,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   esa lista. Si una espera falla, el mensaje incluye el estado del filtro, las redes VPN, `dumpsys activity services` y
   las líneas VPN de `dumpsys connectivity`. Mide la atribución de `getConnectionOwnerUid` (cuántos
   eventos guardados tienen UID; se registra en logcat, etiqueta `EgtKorinE2E`, y la CI lo imprime). Comprueba que el DNS privado estricto (`settings put global private_dns_mode hostname`) se refleja como
-  `privateDnsBypass` y restaura el ajuste. Ya no hay `Assume` por versión: con Android 14+ como mínimo corren siempre (2026-12-11).
+  `privateDnsBypass` y restaura el ajuste; y otra vez con un servidor inalcanzable puesto antes de encender el filtro. Ya no hay `Assume` por versión: con Android 14+ como mínimo corren siempre (2026-12-11).
 - **`LargeReplyTest`** (motor real sobre un tun simulado, `FakeTun`: un par `SOCK_SEQPACKET` no
   bloqueante): sin EDNS0, una respuesta de ~990 bytes llega **entera y sin TC** (el motor pide 1232 bytes al
   resolvedor y quita el OPT; no se sirve DNS por TCP en la dirección virtual, así que truncar la perdería) y
