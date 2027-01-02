@@ -457,9 +457,19 @@ class FileScanEndToEndTest {
      */
     @Test
     fun what_android_says_of_the_end_of_the_isolated_analyzer() {
+        // What another test left to the app's queues may still start an analyzer: each queue is waited for.
+        runBlocking {
+            endAppsQueue()
+            withTimeout(STEP_TIMEOUT_MS) { graph.appScanner.rescore(emptyList()) }
+        }
         graph.analyzer.release()
+        // One asked for a moment ago is not a process yet, so none has to be there for a while.
+        var noneSince: Long? = null
         E2e.waitUntil("no analyzer process", STEP_TIMEOUT_MS) {
-            AnalyzerHangProbe.analyzerProcesses(context).isEmpty()
+            val now = SystemClock.elapsedRealtime()
+            val none = AnalyzerHangProbe.analyzerProcesses(context).isEmpty()
+            noneSince = if (none) noneSince ?: now else null
+            noneSince?.let { now - it >= QUIET_MS } ?: false
         }
         val hang = writePrivate("killed.bin", "EGTKORIN-TEST-HOOK:hang".toByteArray())
         val killed =
@@ -975,7 +985,7 @@ class FileScanEndToEndTest {
                 checkNotNull(context.getSystemService(ActivityManager::class.java))
                     .getHistoricalProcessExitReasons(context.packageName, 0, 0)
                     .filter { it.timestamp >= start }
-                    .map { "${it.processName} uid=${it.realUid} reason=${it.reason} status=${it.status}" }
+                    .map { "${it.processName} pid=${it.pid} uid=${it.realUid} reason=${it.reason} status=${it.status}" }
             E2e.log("$TEST ends kept since the call: $kept")
             death
         }
@@ -1680,6 +1690,7 @@ class FileScanEndToEndTest {
         const val ANALYZE_BUDGET_MS = 60_000L
 
         const val STEP_TIMEOUT_MS = 60_000L
+        const val QUIET_MS = 1_000L
 
         /** How long the watch's mode may take to read as before (the deferred folder waits X = 3 s). */
         const val MODE_BACK_MS = 30_000L
