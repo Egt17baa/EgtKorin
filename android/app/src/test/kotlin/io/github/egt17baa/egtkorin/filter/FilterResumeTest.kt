@@ -42,9 +42,11 @@ class FilterResumeTest {
     private val turn = turn()
 
     /** As each process makes it: all that one knows of the ones before is in [bootStore]. */
-    private fun turn(other: () -> Boolean? = { otherVpn }): VpnTurn {
+    private fun turn(other: () -> Boolean? = { otherVpn }) = VpnTurn(other, gaveWay, log())
+
+    private fun log(): BootLog {
         val switches = suspend { settings.stored.first().let { it.filterEnabled to it.filesEnabled } }
-        return VpnTurn(other, gaveWay, BootLog(bootStore, { now }, switches))
+        return BootLog(bootStore, { now }, switches)
     }
 
     private fun later(minutes: Int) {
@@ -235,6 +237,21 @@ class FilterResumeTest {
             assertEquals(listOf(ResumeOutcome.UNKNOWN), said)
             later(2)
             assertWaits("two minutes later")
+        }
+
+    /** It tries nothing of the filter: another VPN may start long after it. */
+    @Test
+    fun `a change of the clock does not start the ten minutes`() =
+        runTest {
+            gaveWay.stored = true
+            log().watchStarts()
+            later(20)
+            assertWaits("the first check")
+            later(9)
+            log().watchStarts()
+            assertWaits("nine minutes after it")
+            later(2)
+            assertEquals(ResumeOutcome.STARTED, fresh().run(ResumeCause.CHECK))
         }
 
     @Test

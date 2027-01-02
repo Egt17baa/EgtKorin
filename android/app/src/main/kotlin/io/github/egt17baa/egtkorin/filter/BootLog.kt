@@ -44,16 +44,18 @@ internal const val BOOT_WAIT_MS = 10 * 60_000L
 data class BootRecord(
     /** `Settings.Global.BOOT_COUNT` of that boot; null: none yet. */
     val boot: Int? = null,
-    /** What came first in it, and when, since the boot. */
+    /** What first tried to start the filter in it, and when, since the boot; null: nothing yet. */
     val first: BootEntry? = null,
-    val firstMs: Long = 0,
+    val firstMs: Long? = null,
     /** When Android told the app of it, first or later, since the boot; null: not yet. */
     val toldMs: Long? = null,
     /** The switches as they were at [first]; null: they could not be read then. */
     val filterOn: Boolean? = null,
     val filesOn: Boolean? = null,
-    /** The start at the boot did not go well: what runs later was not by itself. */
+    /** What runs from then on is not by itself: a start did not go well, or the person had a hand in it. */
     val failed: Boolean = false,
+    /** The file watch started before [first] ([BootLog.watchStarts]). */
+    val watchBefore: Boolean = false,
     /** The app had run in a boot before this one. */
     val seenBefore: Boolean = false,
     /** The filter has started by itself in some boot, and run. */
@@ -87,26 +89,40 @@ class BootLog(
         var fresh = entry == BootEntry.BROADCAST
         note("entry") { now ->
             change { r ->
-                val same = r.boot == now.boot
-                if (!same) fresh = true
-                val start = if (same) r else r.nextBoot(now, entry)
-                if (entry == BootEntry.BROADCAST && start.toldMs == null) start.copy(toldMs = now.elapsedMs) else start
+                var next = r.of(now)
+                if (next.first == null) {
+                    fresh = true
+                    next = next.copy(first = entry, firstMs = now.elapsedMs)
+                }
+                if (entry == BootEntry.BROADCAST && next.toldMs == null) next = next.copy(toldMs = now.elapsedMs)
+                // If the filter ran before, that is already noted.
+                if (entry == BootEntry.APP) next.copy(failed = true) else next
             }
         }
         if (fresh) noteSwitches(entry)
     }
 
-    private fun BootRecord.nextBoot(
-        now: ClockNow,
-        entry: BootEntry,
-    ) = BootRecord(
-        boot = now.boot,
-        first = entry,
-        firstMs = now.elapsedMs,
-        seenBefore = boot != null,
-        everByItself = everByItself,
-        understood = understood,
-    )
+    /** The record of the boot of [now]: this one, or a new one. */
+    private fun BootRecord.of(now: ClockNow) =
+        if (boot == now.boot) {
+            this
+        } else {
+            BootRecord(
+                boot = now.boot,
+                seenBefore = boot != null,
+                everByItself = everByItself,
+                understood = understood,
+            )
+        }
+
+    /**
+     * The file watch starts with a change of the clock. It tries nothing of the filter, so it is no entry: it neither
+     * starts the count of [settled] nor spoils a good start that comes after it.
+     */
+    suspend fun watchStarts() =
+        note("watch start") { now ->
+            change { r -> r.of(now).let { if (it.first == null) it.copy(watchBefore = true) else it } }
+        }
 
     private suspend fun noteSwitches(entry: BootEntry) =
         note("switches") { now ->
@@ -128,8 +144,8 @@ class BootLog(
         try {
             val r = record.first()
             val now = clock()
-            val last = maxOf(r.firstMs, r.toldMs ?: 0)
-            r.boot == now.boot && now.elapsedMs - last >= BOOT_WAIT_MS
+            val last = r.firstMs?.let { maxOf(it, r.toldMs ?: 0) }
+            r.boot == now.boot && last != null && now.elapsedMs - last >= BOOT_WAIT_MS
         } catch (e: IOException) {
             safeLog("boot record unreadable", e)
             false
@@ -145,8 +161,8 @@ class BootLog(
             }
         }
 
-    /** The filter did not start, or stopped by an error. */
-    suspend fun filterFailed() = note("filter failure") { change { r -> r.copy(failed = true) } }
+    /** The filter did not start, or stopped by an error, or the person did something that may start it. */
+    suspend fun notByItself() = note("not by itself") { now -> change { r -> r.of(now).copy(failed = true) } }
 
     /** «Entendido». Throws if it cannot be written. */
     suspend fun understood() {
@@ -184,6 +200,7 @@ class BootLog(
         val FILTER_ON = booleanPreferencesKey("filter_on")
         val FILES_ON = booleanPreferencesKey("files_on")
         val FAILED = booleanPreferencesKey("failed")
+        val WATCH_BEFORE = booleanPreferencesKey("watch_before")
         val SEEN_BEFORE = booleanPreferencesKey("seen_before")
         val EVER_BY_ITSELF = booleanPreferencesKey("ever_by_itself")
         val UNDERSTOOD = booleanPreferencesKey("understood")
@@ -192,11 +209,12 @@ class BootLog(
             BootRecord(
                 boot = prefs[BOOT],
                 first = BootEntry.entries.firstOrNull { it.name == prefs[FIRST] },
-                firstMs = prefs[FIRST_MS] ?: 0,
+                firstMs = prefs[FIRST_MS],
                 toldMs = prefs[TOLD_MS],
                 filterOn = prefs[FILTER_ON],
                 filesOn = prefs[FILES_ON],
                 failed = prefs[FAILED] == true,
+                watchBefore = prefs[WATCH_BEFORE] == true,
                 seenBefore = prefs[SEEN_BEFORE] == true,
                 everByItself = prefs[EVER_BY_ITSELF] == true,
                 understood = prefs[UNDERSTOOD] == true,
@@ -208,11 +226,12 @@ class BootLog(
         ) {
             prefs.put(BOOT, r.boot)
             prefs.put(FIRST, r.first?.name)
-            prefs[FIRST_MS] = r.firstMs
+            prefs.put(FIRST_MS, r.firstMs)
             prefs.put(TOLD_MS, r.toldMs)
             prefs.put(FILTER_ON, r.filterOn)
             prefs.put(FILES_ON, r.filesOn)
             prefs[FAILED] = r.failed
+            prefs[WATCH_BEFORE] = r.watchBefore
             prefs[SEEN_BEFORE] = r.seenBefore
             prefs[EVER_BY_ITSELF] = r.everByItself
             prefs[UNDERSTOOD] = r.understood
@@ -263,7 +282,8 @@ enum class BootCard {
 
         /**
          * A failure is one only if the switch was on, the app had run in an earlier boot, its opening came first and
-         * the broadcast did not come in [BOOT_WAIT_MS] after it, whenever that was (a late one withdraws it).
+         * the broadcast did not come in [BOOT_WAIT_MS] after it, whenever that was (a late one withdraws it); of the
+         * watch, only if nothing had started it before.
          */
         private fun failure(
             seen: BootSeen,
@@ -271,11 +291,12 @@ enum class BootCard {
             watchRuns: Boolean,
         ): BootCard? {
             val (record, now) = seen
-            val waited = now.elapsedMs - record.firstMs >= BOOT_WAIT_MS
+            val waited = record.firstMs?.let { now.elapsedMs - it >= BOOT_WAIT_MS } == true
             val failed = record.seenBefore && record.first == BootEntry.APP && record.toldMs == null && waited
+            val watchOnly = record.filterOn == false && record.filesOn == true
             return when {
                 failed && record.filterOn == true && filterRuns -> FILTER_FAILED
-                failed && record.filterOn == false && record.filesOn == true && watchRuns -> WATCH_FAILED
+                failed && watchOnly && !record.watchBefore && watchRuns -> WATCH_FAILED
                 else -> null
             }
         }

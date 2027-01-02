@@ -35,7 +35,11 @@ internal class VpnTurn(
     private val log: BootLog,
 ) {
     /** The first thing of each try. */
-    suspend fun entered(cause: ResumeCause) = log.entered(cause.entry)
+    suspend fun entered(cause: ResumeCause) {
+        log.entered(cause.entry)
+        // An update is the person's doing, or a store's: not the phone being turned on.
+        if (cause == ResumeCause.UPDATE) log.notByItself()
+    }
 
     /** Why the filter must not ask for the place now; null: it may. */
     suspend fun refusal(cause: ResumeCause): ResumeOutcome? =

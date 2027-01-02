@@ -158,7 +158,7 @@ class FilterController(
                 if (now is FilterState.Active || now is FilterState.Paused) serial.submit { turn.forget() }
                 // On this queue, as the entries of each boot: always after what started it.
                 if (now is FilterState.Active) serial.submit { graph.bootLog.filterRuns() }
-                if (now is FilterState.Error) serial.submit { graph.bootLog.filterFailed() }
+                if (now is FilterState.Error) serial.submit { graph.bootLog.notByItself() }
             }
         }
     }
@@ -181,6 +181,7 @@ class FilterController(
     override fun start() {
         val job =
             launch { commands ->
+                graph.bootLog.notByItself()
                 commands.enable()
                 if (!EgtKorinVpnService.start(app)) graph.filterStatus.reportStartFailure()
             }
@@ -238,7 +239,10 @@ class FilterController(
     }
 
     override fun resume() {
-        launch { commands -> commands.resume() }
+        launch { commands ->
+            graph.bootLog.notByItself()
+            commands.resume()
+        }
     }
 
     override fun setCategory(

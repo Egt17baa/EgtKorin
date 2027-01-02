@@ -102,7 +102,7 @@ class BootLogTest {
         }
         reboot()
         enter(BootEntry.BROADCAST)
-        runBlocking { log.filterFailed() }
+        runBlocking { log.notByItself() }
         runs()
         assertEquals("it failed", BootCard.UNSEEN, card())
         reboot()
@@ -114,6 +114,70 @@ class BootLogTest {
         runs()
         enter(BootEntry.OTHER)
         assertEquals("nobody had noted this boot", BootCard.UNSEEN, card())
+    }
+
+    private fun everByItself() = runBlocking { log.record.first() }.everByItself
+
+    /** Android may accept the start and the phone end it before the filter runs: what runs later is the person's. */
+    @Test
+    fun `a boot where the person came before the filter ran is not by itself`() {
+        for (first in listOf(BootEntry.BROADCAST, BootEntry.SYSTEM)) {
+            reboot()
+            enter(first)
+            later(8 * 60)
+            enter(BootEntry.APP)
+            enter(first)
+            runs()
+            assertEquals("$first", false to BootCard.UNSEEN, everByItself() to card())
+        }
+        reboot()
+        runBlocking { log.notByItself() }
+        enter(BootEntry.BROADCAST)
+        runs()
+        assertEquals("before anything of ours", false to BootCard.UNSEEN, everByItself() to card())
+        later(20)
+        assertEquals("and it accuses nobody", BootCard.UNSEEN, card(watchRuns = true))
+
+        reboot()
+        enter(BootEntry.BROADCAST)
+        runs()
+        enter(BootEntry.APP)
+        assertEquals("it ran before", true to null, everByItself() to card())
+        reboot()
+        enter(BootEntry.BROADCAST)
+        enter(BootEntry.APP)
+        runs()
+        assertEquals("what was seen once stays", true to null, everByItself() to card())
+    }
+
+    /** A change of the clock starts the watch, and never the filter: it says nothing of the other starts. */
+    @Test
+    fun `a watch that a change of the clock started is not accused, and the filter still is`() {
+        filesOn = true
+        for (on in listOf(false, true)) {
+            filterOn = on
+            usedBefore()
+            runBlocking { log.watchStarts() }
+            later(5)
+            enter(BootEntry.APP)
+            later(10)
+            val said = card(filterRuns = on, watchRuns = true)
+            assertEquals("the filter on: $on", if (on) BootCard.FILTER_FAILED else null, said)
+            reboot()
+        }
+        filterOn = false
+        enter(BootEntry.APP)
+        runBlocking { log.watchStarts() }
+        later(10)
+        assertEquals("the app came first", BootCard.WATCH_FAILED, card(filterRuns = false, watchRuns = true))
+    }
+
+    @Test
+    fun `a change of the clock before Android's word does not spoil a good start`() {
+        runBlocking { log.watchStarts() }
+        enter(BootEntry.BROADCAST)
+        runs()
+        assertEquals(true, everByItself())
     }
 
     @Test

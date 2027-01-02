@@ -1043,6 +1043,7 @@ class HomeScreenTest {
             BootRecord(
                 boot = 2,
                 first = first,
+                firstMs = 0,
                 filterOn = filterOn,
                 filesOn = true,
                 seenBefore = true,

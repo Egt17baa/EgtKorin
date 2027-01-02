@@ -769,16 +769,21 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   (`FilterTeardown.systemStarting`), esta se relanza como tras cualquier otro arranque tardío; un «apagar» del
   usuario posterior sigue ganando (spec 5b §6 M10). La prueba con hilos de verdad (`RestartRaceTest`, 1 000 vueltas)
   cubre la carrera entre instancias y la de un arranque contra la parada.
-- **Si arranca solo** (`BootLog`, en su propio DataStore): de cada encendido (`BOOT_COUNT`) se guarda qué llegó primero
-  (el aviso de arranque, el sistema, abrir la app u otra cosa), a qué hora, a qué hora llegó el aviso, los dos
-  interruptores de entonces y si el arranque falló; y de todos ellos, si el filtro ha arrancado solo alguna vez y si se
-  tocó «Entendido». Sin `BOOT_COUNT` no se guarda ni se dice nada. Con eso la portada enseña, bajo el escudo, una tarjeta
-  como mucho (`BootCard`): que el filtro todavía no se ha visto arrancar solo (se va con «Entendido» o con un buen
-  arranque; una actualización no cuenta), o que en este encendido el filtro, o la vigilancia de archivos si él está
-  apagado, no arrancó hasta abrir la app. Esto último se dice 10 minutos después de abrirla, solo si la app ya había
-  funcionado en un encendido anterior y el aviso de arranque no ha llegado (si llega tarde, se retira), y «Entendido» no
-  lo calla. Ninguna dice por qué: no se puede saber. El botón abre la página de la app en los ajustes de Android, y no
-  los de VPN, donde «Desconectar» apaga el filtro.
+- **Si arranca solo** (`BootLog`, en su propio DataStore): de cada encendido (`BOOT_COUNT`) se guarda qué llegó
+  primero (el aviso de arranque, el sistema, abrir la app u otra cosa), a qué hora, a qué hora llegó el aviso, los dos
+  interruptores de entonces y si el arranque falló; y de todos ellos, si el filtro ha arrancado solo alguna vez y si
+  se tocó «Entendido». Solo cuenta como arrancar solo si la persona no intervino antes de verlo funcionar en ese
+  encendido: abrir la app o cualquiera de sus pantallas, tocar el interruptor o la notificación, o actualizarla, lo
+  descarta; lo ya visto otro encendido no se borra. Un cambio de hora puede arrancar la vigilancia de archivos, no el
+  filtro: se anota aparte, para no decir que la vigilancia no arrancó, y no cuenta para los 10 minutos de la otra VPN.
+  Sin `BOOT_COUNT` no se guarda ni se dice nada. Con eso la portada enseña, bajo el escudo, una tarjeta como mucho
+  (`BootCard`): que el filtro todavía no se ha visto arrancar solo (se va con «Entendido» o con un buen arranque; una
+  actualización no cuenta), o que en este encendido el filtro, o la vigilancia de archivos si él está apagado, no
+  arrancó hasta abrir la app. Esto último se dice 10 minutos después de abrirla, solo si la app ya había funcionado en
+  un encendido anterior y el aviso de arranque no ha llegado (si llega tarde, se retira), y «Entendido» no lo calla.
+  Si al encender no se pueden leer los ajustes, no se sabe qué estaba activado, y en ese encendido no se enseña la
+  tarjeta de fallo. Ninguna dice por qué: no se puede saber. El botón abre la página de la app en los ajustes de
+  Android, y no los de VPN, donde «Desconectar» apaga el filtro.
 - Permisos que añade: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS` y
   `RECEIVE_BOOT_COMPLETED`; el servicio exige `BIND_VPN_SERVICE` (solo el sistema puede enlazarlo).
   `ManifestTest` falla si aparece cualquier otro permiso.

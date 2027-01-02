@@ -21,6 +21,8 @@ import io.github.egt17baa.egtkorin.apps.ScanMode
 import io.github.egt17baa.egtkorin.files.FileScanMode
 import io.github.egt17baa.egtkorin.files.FileScanWorker
 import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.check.ProcessTextActivity
+import io.github.egt17baa.egtkorin.ui.files.ShareActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -377,6 +379,56 @@ class FilterComesBackTest {
             service.destroy()
         }
         asked()
+    }
+
+    private fun told() {
+        nextBoot()
+        boot()
+        asked()
+        assertEquals(BootEntry.BROADCAST to false, noted().let { it.first to it.failed })
+    }
+
+    /** Android's word came, and the filter was not seen to run: whatever the person does, the rest is theirs. */
+    @Test
+    fun `whatever the person does before the filter runs, that boot is not by itself`() {
+        store(Settings(filterEnabled = true))
+        val resume = NotificationActionReceiver.ACTION_RESUME
+        val ways =
+            listOf<Pair<String, () -> Unit>>(
+                "the app open" to { open().pause().stop().destroy() },
+                "a share" to { Robolectric.buildActivity(ShareActivity::class.java).create().destroy() },
+                "a text" to { Robolectric.buildActivity(ProcessTextActivity::class.java).create().destroy() },
+                "the switch" to { graph.filter.start() },
+                "the pause ended in the app" to { graph.filter.resume() },
+                "the notification" to
+                    { app.sendBroadcast(Intent(resume).setClass(app, NotificationActionReceiver::class.java)) },
+                "an update" to
+                    {
+                        val updated = Intent(Intent.ACTION_MY_PACKAGE_REPLACED)
+                        app.sendBroadcast(updated.setClass(app, BootReceiver::class.java))
+                    },
+            )
+        for ((name, way) in ways) {
+            told()
+            way()
+            assertTrue(name, noted().failed)
+            asked()
+        }
+        told()
+        val due = Intent(NotificationActionReceiver.ACTION_RESUME_IF_DUE)
+        app.sendBroadcast(due.setClass(app, NotificationActionReceiver::class.java))
+        assertFalse("the alarm is not the person", noted().failed)
+    }
+
+    /** The watch starts with it, before the app is opened. */
+    @Test
+    fun `a change of the clock is noted, and is no try of the filter`() {
+        nextBoot()
+        runBlocking { withTimeout(WAIT_MS) { graph.clockChanged().join() } }
+        assertTrue(noted().watchBefore)
+        assertNull("it is no try of the filter", noted().firstMs)
+        open().pause().stop().destroy()
+        assertEquals(BootEntry.APP to true, noted().let { it.first to it.watchBefore })
     }
 
     /** What runs after that was not by itself. */

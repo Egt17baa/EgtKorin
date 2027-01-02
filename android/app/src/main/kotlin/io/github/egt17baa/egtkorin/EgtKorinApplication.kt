@@ -25,6 +25,8 @@ class EgtKorinApplication : Application() {
         super.onCreate()
         if (!inMainProcess) return
         TestHooks.install(this)
+        // Any screen of the app, a share or a selected text too: what runs from then on did not start by itself.
+        registerActivityLifecycleCallbacks(ScreenOpened { graph.filter.launch { graph.bootLog.notByItself() } })
         // The app's own process: the alerts a dying process stored but did not post (Plan 5b §5.2), in the background.
         graph.sweepAlerts(SweepReason.APP_START)
         // What a dying process left half done in the quarantine (Plan 5b §5.6), in the background.

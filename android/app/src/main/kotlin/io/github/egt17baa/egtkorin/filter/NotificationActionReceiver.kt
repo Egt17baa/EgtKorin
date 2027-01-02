@@ -30,6 +30,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
             try {
                 app.graph.filter.launch { commands ->
                     try {
+                        // All but the alarm are the person's taps.
+                        if (action != ACTION_RESUME_IF_DUE) app.graph.bootLog.notByItself()
                         val dismiss = handleAction(action, duration, domain, commands)
                         // No danger alert is posted from here: no lists, so no line of sources (review M-10).
                         val notifications = FilterNotifications(app) { null }

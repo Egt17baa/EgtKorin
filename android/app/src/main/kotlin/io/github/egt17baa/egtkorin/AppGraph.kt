@@ -695,7 +695,11 @@ class AppGraph(
      * the periodic work is enqueued again when [PeriodicRescue] says so (audit K-1). The job ends once that is
      * decided, at most [BOOT_DECISION_MS] after the watch's first decision.
      */
-    fun clockChanged(): Job = background.launch { rescuePeriodic(clockChanged = true) }
+    fun clockChanged(): Job =
+        background.launch {
+            bootLog.watchStarts()
+            rescuePeriodic(clockChanged = true)
+        }
 
     @Suppress("TooGenericExceptionCaught") // An unreadable record is unknown: the work is enqueued again.
     private suspend fun rescuePeriodic(clockChanged: Boolean) {
