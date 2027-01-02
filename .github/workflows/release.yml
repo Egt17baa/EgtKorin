@@ -907,6 +907,11 @@ jobs:
             exit 1
           fi
           echo "ok: $TAG -> $sha"
+      # The approval of the signature may have taken days: 6 at most, counted now.
+      - name: age of the bundled lists (signed APK, again)
+        env:
+          VERSION_NAME: ${{ needs.build.outputs.version_name }}
+        run: python3 -I scripts/check_snapshot_age.py "$RUNNER_TEMP/signed/EgtKorin-$VERSION_NAME.apk"
       # gh release create fails if the release exists: a published release is never replaced.
       - name: create release
         env:

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
-"""The age of the lists in the APK of a release (release.yml): MAX_AGE at most when it is built, and never to come.
+"""The age of the lists in the APK of a release (release.yml): MAX_AGE at most when it is built and
+again right before it is published, and never to come.
 
 The app says that lists over 7 days are out of date: whoever installs it must not start there. The oldest date counts: a
 list kept from an earlier publication is as old as the `carried` of the manifest says.

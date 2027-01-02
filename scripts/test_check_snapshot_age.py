@@ -61,6 +61,18 @@ class Age(unittest.TestCase):
         # Only a rehearsal goes on.
         self.assertIn("continue-on-error: ${{ steps.plan.outputs.mode != 'release' }}", text)
 
+    def test_the_release_looks_again_right_before_publishing(self):
+        # The signature waits for a person, for days maybe: the lists go on getting old.
+        found = steps(job_block("release.yml", "publish"))
+        names = [next(l.split("name:", 1)[1].strip() for l in s if "name:" in l) for s in found]
+        at = names.index("age of the bundled lists (signed APK, again)")
+        self.assertEqual(names[at + 1], "create release")
+        text = "\n".join(found[at])
+        self.assertIn('python3 -I scripts/check_snapshot_age.py "$RUNNER_TEMP/signed/EgtKorin-$VERSION_NAME.apk"', text)
+        self.assertIn("VERSION_NAME: ${{ needs.build.outputs.version_name }}", text)
+        self.assertNotIn("continue-on-error", text)
+        self.assertNotIn(" if:", text)
+
 
 if __name__ == "__main__":
     unittest.main()
