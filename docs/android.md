@@ -831,6 +831,13 @@ interfaz dice `system_screen_not_found`; una ⇒ esa; varias ⇒ la predetermina
 el selector, si no la primera por paquete. Se lanza con su componente explícito, y la resolución (Binder) corre fuera
 del hilo principal (`SystemScreens`). Una app que declara los mismos filtros nunca recibe esos intents.
 
+**Textos que se pliegan.** `FoldingText` enseña un texto corto con «Más detalles» y, al tocarlo, el entero en el mismo
+sitio con «Menos detalles»; TalkBack dice cuál de los dos es y ofrece el otro. Lo elegido aguanta un giro y salir de la
+vista al desplazarse; al volver a la pantalla, otra vez corto. Solo se pliegan los textos de `FoldedText`, y añadir uno es
+una decisión (la prueba lleva la lista): nunca un peligro, una línea de ayuda, lo que se pierde al confirmar, lo que le
+falta a un resultado bueno, una protección que no funciona ni lo esencial de un permiso. Los botones van fuera, siempre a
+la vista.
+
 **Toques ocultos (CRY-020).** «Confío en esta app», «Restaurar», «Borrar» y «Conceder acceso a todos los archivos»
 usan `ConfirmedButton`: `Modifier.rejectObscuredTouches()` descarta, antes que el botón, todo toque con
 `FLAG_WINDOW_IS_OBSCURED` o `FLAG_WINDOW_IS_PARTIALLY_OBSCURED` (y uno sin `MotionEvent`), y la acción solo ocurre tras
