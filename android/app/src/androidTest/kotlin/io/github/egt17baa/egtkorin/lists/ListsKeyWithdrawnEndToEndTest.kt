@@ -21,6 +21,7 @@ import io.github.egt17baa.egtkorin.data.MoveFailure
 import io.github.egt17baa.egtkorin.files.ScanCause
 import io.github.egt17baa.egtkorin.filter.E2e
 import io.github.egt17baa.egtkorin.filter.FilterState
+import io.github.egt17baa.egtkorin.settings.Settings
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -195,7 +196,8 @@ class ListsKeyWithdrawnEndToEndTest {
 
     private fun clean() {
         runBlocking {
-            graph.settings.update { it.copy(filesEnabled = false, appScanEnabled = false) }
+            val asFirst = Settings().realtimeWatch
+            graph.settings.update { it.copy(filesEnabled = false, appScanEnabled = false, realtimeWatch = asFirst) }
             graph.db.fileScans().delete(listOf(plain.path, marked.path))
             graph.db.appScans().delete(listOf(TARGET, DECOY))
         }

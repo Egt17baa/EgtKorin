@@ -77,8 +77,8 @@ class Tables(unittest.TestCase):
 class FakeDevice:
     """The phone: its tables, and a port that opens when the check opens one on purpose."""
 
-    def __init__(self, tables, control=cp.WAYS, on=True):
-        self.tables, self.control, self.on, self.opened = tables, control, on, False
+    def __init__(self, tables, control=cp.WAYS, off=()):
+        self.tables, self.control, self.off, self.opened = tables, control, off, False
 
     def uid(self):
         return UID
@@ -95,8 +95,8 @@ class FakeDevice:
     def sleep(self, seconds):
         pass
 
-    def still_on(self):
-        return self.on
+    def what_is_off(self):
+        return list(self.off)
 
     package = "com.example.app"
 
@@ -116,7 +116,7 @@ class FakeDevice:
 def judge(device):
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-        rc = cp.judge(device, seconds=3, still_on=device.still_on, control=device.port_on_purpose)
+        rc = cp.judge(device, seconds=3, what_is_off=device.what_is_off, control=device.port_on_purpose)
     return rc, out.getvalue()
 
 
@@ -140,9 +140,12 @@ class Judge(unittest.TestCase):
             self.assertEqual(0, judge(FakeDevice(dump(), control=(way,)))[0], way)
 
     def test_something_off_while_looking_is_red(self):
-        rc, said = judge(FakeDevice(dump(), on=False))
-        self.assertEqual(1, rc)
-        self.assertIn("«Partial filter», tunnel: yes", said)
+        for what in ("the camera", "the filter", "the file watch"):
+            rc, said = judge(FakeDevice(dump(), off=[what]))
+            self.assertEqual(1, rc, what)
+            self.assertIn("this look does not count: %s was not on at its end" % what, said)
+            self.assertIn("«Partial filter», tunnel: yes", said)
+            self.assertNotIn("ok:", said)
 
     def test_tables_that_cannot_be_read_are_red(self):
         self.assertEqual(1, judge(FakeDevice("Permission denied"))[0])
@@ -202,16 +205,16 @@ class WhatARedSays(unittest.TestCase):
         phone.uid, phone.shell = lambda: UID, lambda command, **kw: dump() if "== $t" in command else ""
         said = []
         with mock.patch.object(cp, "explain", said.append), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(1, cp.judge(phone, 2, lambda: False, lambda *a: contextlib.nullcontext(lambda: "")))
+            self.assertEqual(1, cp.judge(phone, 2, lambda: ["the filter"], lambda *a: contextlib.nullcontext(lambda: "")))
         self.assertEqual([phone], said)
 
 
 class Everything(Phone):
     """A phone whose buttons are all there, with [cameras]; the scanner of the app opens one if [opens]."""
 
-    def __init__(self, cameras, opens=True, service=True):
+    def __init__(self, cameras, opens=True, service=True, watches=True):
         super().__init__()
-        self.cameras, self.opens, self.service, self.done = cameras, opens, service, []
+        self.cameras, self.opens, self.service, self.watches, self.done = cameras, opens, service, watches, []
 
     def turn_on(self, label, also=(), limit=90):
         self.done.append(label)
@@ -223,6 +226,10 @@ class Everything(Phone):
         self.done.append(label)
 
     def run(self, *args, timeout=60, check=True):
+        if args[1].startswith("dumpsys notification"):
+            texts = device_ui.strings()
+            second = "\n" + texts["watch_filter_notification_suffix"] if self.watches else ""
+            return "   android.text=String (%s%s)\n" % (texts["filter_active"], second)
         if args[1] != "dumpsys media.camera":
             return super().run(*args, timeout=timeout, check=check)
         allowed = any("android.permission.CAMERA" in c for c in self.calls)
@@ -245,8 +252,31 @@ class Camera(unittest.TestCase):
             self.on(Everything(1, opens=False))
         self.assertIn("the camera open in the app", str(red.exception))
 
+    def test_the_file_watch_has_to_be_on_before_the_look(self):
+        with self.assertRaises(device_ui.DeviceError) as red:
+            self.on(Everything(1, watches=False))
+        self.assertIn("the file watch on", str(red.exception))
+
+    def test_what_went_off_meanwhile_is_named(self):
+        phone = Everything(1)
+        self.on(phone)
+        with mock.patch.object(phone, "filter_active", lambda words: True):
+            self.assertEqual([], cp.what_is_off(phone, 1))
+            phone.watches = False
+            self.assertEqual(["the file watch"], cp.what_is_off(phone, 1))
+            phone.watches, phone.opens = True, False
+            self.assertEqual(["the camera"], cp.what_is_off(phone, 1))
+            self.assertEqual([], cp.what_is_off(phone, 0))
+        with mock.patch.object(phone, "filter_active", lambda words: False):
+            self.assertEqual(["the filter"], cp.what_is_off(phone, 0))
+
+    def test_the_screen_does_not_go_off_with_the_camera(self):
+        phone = Everything(1)
+        self.on(phone)
+        self.assertIn("svc power stayon true", phone.calls)
+
     def test_a_phone_without_a_camera_says_that_none_was_looked_at(self):
-        self.assertIn("none was looked at", self.on(Everything(0, opens=False)))
+        self.assertIn("::notice::open ports: this phone has no camera, so none was looked at", self.on(Everything(0, opens=False)))
 
     def test_a_camera_service_that_cannot_be_read_is_an_error(self):
         with self.assertRaises(device_ui.DeviceError):

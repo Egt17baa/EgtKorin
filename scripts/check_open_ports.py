@@ -5,11 +5,13 @@
 
 check_no_listeners.py looks for the ways of writing it in the code; this looks at the result, whatever the code is.
 The app, already installed, is opened and its modules, its filter and its checker are turned on from its own screens;
-where the phone has a camera, the app is allowed to use it and has to have it open before the look begins. Then /proc/net/{tcp,tcp6,udp,udp6} are read every second: red is a TCP socket in
-LISTEN, or a UDP one without a peer that stays from one reading to the next, of the app's uid or of an isolated process
-(the analyzer's uids, which may have no network at all). Last, a port is opened on purpose with the app's uid: if this
-check does not see it, it is blind, and red. So is a table that cannot be read, or a filter that is not active to the
-end; then what Android says of the app's notifications and the app's last log lines are printed. Standard library only.
+where the phone has a camera, the app is allowed to use it and has to have it open before the look begins. Then
+/proc/net/{tcp,tcp6,udp,udp6} are read every second: red is a TCP socket in LISTEN, or a UDP one without a peer that
+stays from one reading to the next, of the app's uid or of an isolated process (the analyzer's uids, which may have no
+network at all). Last, a port is opened on purpose with the app's uid: if this check does not see it, it is blind, and
+red. So is a table that cannot be read, or the filter, the watch of files or the camera not on at the end, for then the
+look does not count; then what Android says of the app's notifications and the app's last log lines are printed.
+Standard library only.
 Usage: check_open_ports.py --package PACKAGE [--seconds N]
 """
 import argparse
@@ -28,7 +30,8 @@ ISOLATED = range(90000, 100000)
 CONTROL_PORT = 47391
 READ = "for t in %s; do echo \"== $t\"; cat /proc/net/$t; done" % " ".join(TABLES)
 ROW = re.compile(r"\s*\d+: [0-9A-F]+:([0-9A-F]{4}) [0-9A-F]+:[0-9A-F]{4} ([0-9A-F]{2}) \S+ \S+ \S+\s+(\d+)\s+\d+ (\d+)\b")
-LABELS = ("module_antivirus", "files_tab", "files_consent_confirm", "check_title", "check_qr_scan")
+LABELS = ("module_antivirus", "files_tab", "files_consent_confirm", "check_title", "check_qr_scan",
+          "watch_filter_notification_suffix", "watch_notification_text")
 
 
 def parse(said):
@@ -123,21 +126,41 @@ def camera(device):
     return int(cameras[1]), mine is not None
 
 
+def watching(device):
+    """Whether a notification of the app says that it watches Downloads, from the filter's service or from its own."""
+    texts = strings()
+    signs = (texts["watch_filter_notification_suffix"], texts["watch_notification_text"])
+    return any(line.startswith(signs) for said in device.notifications() for line in said.split("\n"))
+
+
+def what_is_off(device, cameras):
+    """What everything_on turned on and is not on now; the camera only counts on a phone that has [cameras]."""
+    on = {"the filter": device.filter_active((strings()["filter_active"],)),
+          "the file watch": watching(device) or device.sleep(5) or watching(device),  # A moment's pause is no end.
+          "the camera": not cameras or camera(device)[1]}
+    return [what for what, is_on in on.items() if not is_on]
+
+
 def everything_on(device):
-    """The app's modules, its filter and its checker on, from its own screens, as a person turns them on."""
+    """The app's modules, its filter and its checker on, from its own screens, as a person turns them on.
+    How many cameras the phone has."""
     texts = strings()
     device.allow_notifications()
     device.shell("pm grant %s android.permission.CAMERA" % device.package)
+    device.shell("svc power stayon true")
     device.open_app()
     device.turn_on(texts["module_antivirus"])
     device.turn_on(texts["files_tab"], also=(texts["files_consent_confirm"],))
     device.turn_filter_on()
+    device.wait("the file watch on", lambda: watching(device))
     device.tap_text(texts["check_title"])
     device.tap_text(texts["check_qr_scan"])
     cameras, _ = camera(device)
     if cameras:
         device.wait("the camera open in the app", lambda: camera(device)[1])
-    print("the camera: %s" % ("open in the app" if cameras else "this phone has none, so none was looked at"))
+    print("the camera: open in the app" if cameras
+          else "::notice::open ports: this phone has no camera, so none was looked at: not proved here")
+    return cameras
 
 
 def permission(device):
@@ -169,7 +192,7 @@ def explain(device):
             print("--- %s: cannot be read: %s" % (what, e))
 
 
-def judge(device, seconds, still_on, control):
+def judge(device, seconds, what_is_off, control):
     errors = []
     try:
         uid, readings = device.uid(), []
@@ -177,9 +200,10 @@ def judge(device, seconds, still_on, control):
             readings.append(read(device))
             device.sleep(1)
         errors += ["port %d of %s is open (uid %d)" % (port, table, who) for table, port, who in open_ports(readings, uid)]
-        if not still_on():
-            errors.append("the filter was not active to the end: this did not look at everything on; read now: "
-                          + device.filter_state())
+        off = what_is_off()
+        if off:
+            errors.append("this look does not count: %s was not on at its end; read now: %s"
+                          % (" and ".join(off), device.filter_state()))
             explain(device)
         said = []
         if not seen_on_purpose(device, uid, control, said):
@@ -200,14 +224,14 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.seconds < 2:
         parser.error("--seconds must be at least 2")
-    device, texts = Device(args.package), strings()
+    device = Device(args.package)
     try:
-        everything_on(device)
+        cameras = everything_on(device)
     except DeviceError as e:
         print("::error::open ports: not everything could be turned on: %s" % e)
         explain(device)
         return 1
-    return judge(device, args.seconds, lambda: device.filter_active((texts["filter_active"],)),
+    return judge(device, args.seconds, lambda: what_is_off(device, cameras),
                  lambda uid, port, way: port_on_purpose(device, uid, port, way))
 
 

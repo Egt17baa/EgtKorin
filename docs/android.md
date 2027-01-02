@@ -867,9 +867,10 @@ un `provider` exportado); `scripts/check_no_listeners.py` falla ante sockets o s
 `// no-listener-ok: <motivo>`, con motivo).
 Ese guion lee el código; el resultado se mira aparte, al final del paso de pruebas de cada emulador:
 `scripts/check_open_ports.py` enciende los módulos, el filtro y el comprobador desde las pantallas de la app, espera a
-que la cámara esté abierta (en el emulador sin cámara lo dice y sigue sin ella) y lee
-`/proc/net/{tcp,tcp6,udp,udp6}` durante 30 s. Es rojo un puerto a la escucha con el uid de la app o de un proceso aislado,
-no poder leer las tablas, que el filtro no siga activo y no ver un puerto abierto a propósito con ese mismo uid.
+que la cámara esté abierta (en el emulador sin cámara lo dice y sigue sin ella) y lee `/proc/net/{tcp,tcp6,udp,udp6}`
+durante 30 s. Es rojo un puerto a la escucha con el uid de la app o de un proceso aislado, no poder leer las tablas,
+que al final no sigan encendidos el filtro, la vigilancia de archivos y la cámara, y no ver un puerto abierto a
+propósito con ese mismo uid.
 
 Hay fallos que solo salen en la APK pasada por R8, así que esa APK también se arranca, sin instrumentación, en un
 emulador con API 34: `scripts/check_release_runs.py` la instala, enciende la protección, acepta la VPN, espera a que el
