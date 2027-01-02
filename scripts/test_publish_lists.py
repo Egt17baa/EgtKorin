@@ -1860,6 +1860,15 @@ class Whole(unittest.TestCase):
         # GitHub may give the same text with other ends of line.
         self.assertEqual(self.defects(FakeApi(good.store, body=good.body.replace("\n", "\r\n"))), [])
 
+    def test_the_licences_and_counts_of_the_day_before(self):
+        # Well formed, and of another publication: each one is seen on its own.
+        before, api = FakeApi(release=False), FakeApi(release=False)
+        self.publish(before, self.old)
+        self.publish(api, self.new)
+        for name in ("list-licences.json", "source-counts.json"):
+            self.assertNotEqual(before.store[name], api.store[name])
+            self.assertEqual(self.defects(FakeApi({**api.store, name: before.store[name]}, body=api.body)), [name])
+
     def test_a_notice_of_another_day(self):
         api = FakeApi(release=False)
         self.publish(api, self.new)
