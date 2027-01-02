@@ -143,9 +143,11 @@ fn only_what_was_asked_for_in_that_folder_opens() {
     fs::write(dir.at(b"d\xff/in"), b"x").unwrap();
     symlink(OsStr::from_bytes(b"f\xff"), dir.at(b"l\xff")).unwrap();
     symlink(OsStr::from_bytes(b"d\xff"), dir.at(b"m\xff")).unwrap();
-    let fifo = dir.at(b"p\xff");
-    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    // Some `mkfifo` take no name that is not UTF-8.
+    let plain = dir.at(b"p");
+    let made = std::process::Command::new("mkfifo").arg(&plain).status();
     assert!(made.unwrap().success());
+    fs::rename(plain, dir.at(b"p\xff")).unwrap();
     let here = File::open(&dir.0).unwrap();
     for (name, kind) in [
         (&b"d\xff"[..], EntryKind::File),
