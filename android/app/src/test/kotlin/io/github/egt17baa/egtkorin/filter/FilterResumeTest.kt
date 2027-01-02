@@ -3,6 +3,16 @@
 package io.github.egt17baa.egtkorin.filter
 
 import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,17 +20,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The filter the user left on and that does not run is started again, and nothing else is ([FilterResume]). */
+@OptIn(ExperimentalCoroutinesApi::class) // the test scheduler's virtual clock
 class FilterResumeTest {
     private val status = FilterStatus()
     private val settings = FakeSettings()
+    private var otherVpn: Boolean? = false
     private var consent = true
+    private var consentAsked = 0
     private var accepted = true
     private var starts = 0
     private val resume =
-        FilterResume(settings, status, consent = { consent }, start = {
-            starts++
-            accepted
-        })
+        FilterResume(
+            settings,
+            status,
+            otherVpn = { otherVpn },
+            consent = {
+                consentAsked++
+                consent
+            },
+            start = {
+                starts++
+                accepted
+            },
+        )
 
     @Test
     fun `a filter left on that does not run is started, and comes back paused if it was`() =
@@ -90,12 +112,81 @@ class FilterResumeTest {
             assertFalse("the shield says it from the switch", status.state.value is FilterState.Error)
         }
 
+    /** Asking for the consent disconnects the other VPN: only the person's tap may do it. */
+    @Test
+    fun `beside another VPN, or one that may be there, the consent is not even asked`() =
+        runTest {
+            otherVpn = true
+            assertEquals(ResumeOutcome.OTHER_VPN, resume.run())
+            otherVpn = null
+            assertEquals(ResumeOutcome.UNKNOWN, resume.run())
+            assertEquals(0, consentAsked)
+            assertEquals(0, starts)
+            assertEquals("the shield says it from the switch", FilterState.Off, status.state.value)
+        }
+
+    /** As the store while its file cannot be read: the screens get the defaults, where the filter is off. */
+    @Test
+    fun `settings that cannot be read are not a switch that is off`() =
+        runTest {
+            val read = CompletableDeferred<Settings>()
+            val unreadable =
+                object : SettingsRepository by settings {
+                    override val settings = flowOf(Settings())
+                    override val stored = flow { emit(read.await()) }
+                }
+            val outcome = async { FilterResume(unreadable, status, { false }, { true }, { true }).run() }
+            runCurrent()
+            assertFalse("it waits", outcome.isCompleted)
+            read.complete(Settings(filterEnabled = true))
+            assertEquals(ResumeOutcome.STARTED, outcome.await())
+        }
+
+    /** What a boot says, and when, with a command that takes each of [tookMs]. */
+    private suspend fun TestScope.bootSays(vararg tookMs: Long): Pair<List<ResumeOutcome>, Long> {
+        val queue = SerialCommands(backgroundScope)
+        val said = mutableListOf<ResumeOutcome>()
+        val left = tookMs.toMutableList()
+        val asked = { limitMs: Long, answer: (ResumeOutcome) -> Unit ->
+            queue.submit(limitMs) {
+                delay(left.removeAt(0))
+                answer(resume.run())
+            }
+        }
+        resumeTwice(asked) { said += it }.join()
+        return said to currentTime
+    }
+
+    @Test
+    fun `a reboot too slow for the first try starts the filter with the second`() =
+        runTest {
+            assertEquals(listOf(ResumeOutcome.STARTED) to 5_100L, bootSays(60_000, 100))
+            assertEquals(1, starts)
+        }
+
+    @Test
+    fun `a reboot whose two tries get no answer says it, before Android stops waiting`() =
+        runTest {
+            val (said, atMs) = bootSays(60_000, 60_000)
+            assertEquals(listOf(ResumeOutcome.UNKNOWN), said)
+            assertEquals(0, starts)
+            assertTrue("$atMs ms", atMs <= 8_000)
+        }
+
+    @Test
+    fun `a reboot that got its answer asks no more`() =
+        runTest {
+            accepted = false
+            assertEquals(listOf(ResumeOutcome.REFUSED), bootSays(0).first)
+            assertEquals(1, starts)
+        }
+
     /** Android refuses while an instance has taken the status (the system's own start): that one knows better. */
     @Test
     fun `a refusal beside an instance that runs is no failure`() =
         runTest {
             val beside =
-                FilterResume(settings, status, consent = { true }, start = {
+                FilterResume(settings, status, { false }, consent = { true }, start = {
                     status.claim(this, FilterState.Starting)
                     false
                 })

@@ -30,7 +30,7 @@ class BootReceiver : BroadcastReceiver() {
         val pending = goAsync()
         val job =
             try {
-                app.graph.filter.resumeIfWanted { sayNotRunning(app, it) }
+                app.graph.filter.resumeAfterBoot { sayNotRunning(app, it) }
             } catch (e: RuntimeException) {
                 safeLog("filter restart after boot not started", e)
                 null
@@ -60,8 +60,8 @@ internal fun sayNotRunning(
 ) {
     val text =
         when (outcome) {
-            ResumeOutcome.REFUSED -> R.string.filter_not_running_refused
-            ResumeOutcome.NO_CONSENT -> R.string.filter_not_running_no_vpn
+            ResumeOutcome.REFUSED, ResumeOutcome.UNKNOWN -> R.string.filter_not_running_refused
+            ResumeOutcome.NO_CONSENT, ResumeOutcome.OTHER_VPN -> R.string.filter_not_running_no_vpn
             ResumeOutcome.STARTED, ResumeOutcome.NOT_NEEDED -> return
         }
     FilterNotifications(context) { null }.notRunning(text)

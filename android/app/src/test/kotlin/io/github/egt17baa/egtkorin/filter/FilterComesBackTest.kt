@@ -6,6 +6,8 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.work.ListenableWorker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
@@ -17,6 +19,9 @@ import io.github.egt17baa.egtkorin.apps.ScanMode
 import io.github.egt17baa.egtkorin.files.FileScanMode
 import io.github.egt17baa.egtkorin.files.FileScanWorker
 import io.github.egt17baa.egtkorin.settings.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -31,6 +36,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowVpnService
 
 /** What starts the filter that the user left on, on the app's real entries: the reboot, the app open, the check. */
@@ -74,6 +81,14 @@ class FilterComesBackTest {
         return generateSequence { shadowOf(app).nextStartedService }.count { it.component?.className == wanted }
     }
 
+    /** As the person opening the app; never drawn, since its animations would keep the main thread busy without end. */
+    private fun open() =
+        Robolectric
+            .buildActivity(MainActivity::class.java)
+            .create()
+            .start()
+            .resume()
+
     private fun boot() {
         app.sendBroadcast(Intent(Intent.ACTION_BOOT_COMPLETED).setClass(app, BootReceiver::class.java))
     }
@@ -90,7 +105,7 @@ class FilterComesBackTest {
     @Test
     fun `opening the app starts the filter that was left on and does not run`() {
         store(Settings(filterEnabled = true, pausedUntilMs = Settings.PAUSED_UNTIL_REENABLED))
-        val opened = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val opened = open()
         assertEquals(1, asked())
         val stored = runBlocking { graph.settings.settings.first() }
         assertEquals("it comes back paused", Settings.PAUSED_UNTIL_REENABLED, stored.pausedUntilMs)
@@ -137,6 +152,53 @@ class FilterComesBackTest {
         assertNull("the user turned it off: it is over", notice())
     }
 
+    /** Another app's VPN is up: Android shows it to this one without saying whose it is. */
+    private fun otherVpn() {
+        val cm = shadowOf(app.getSystemService(ConnectivityManager::class.java))
+        val caps = ShadowNetworkCapabilities.newInstance()
+        shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+        val network = ShadowNetwork.newInstance(101)
+        cm.addNetwork(network, null)
+        cm.setNetworkCapabilities(network, caps)
+    }
+
+    /** Asking Android for the consent would take the other VPN down, with a «yes»: it is not even asked. */
+    @Test
+    fun `beside another VPN nothing starts by itself, and a reboot says it`() {
+        otherVpn()
+        store(Settings(filterEnabled = true))
+        val opened = open()
+        assertEquals("the app open", 0, asked())
+        opened.pause().stop().destroy()
+        runBlocking { FileScanWorker.graphRun(app, FileScanMode.PERIODIC).run(FileScanMode.PERIODIC) }
+        assertEquals("the files' check", 0, asked())
+        runBlocking { AppScanWorker.graphRun(app).run(ScanMode.CHANGES) }
+        assertEquals("the apps' check", 0, asked())
+        assertNull(notice())
+        boot()
+        assertEquals("the reboot", 0, asked())
+        assertEquals("Protection is not working", notice()?.says()?.first)
+
+        graph.filter.start()
+        assertEquals("the person's own tap does start it", 1, asked())
+    }
+
+    /** The command does not end: neither silence nor a wait without end. */
+    @Test
+    fun `a reboot whose start is never carried out says it`() {
+        store(Settings(filterEnabled = true))
+        val scope = FilterController::class.java.getDeclaredField("scope").apply { isAccessible = true }
+        (scope.get(graph.filter) as CoroutineScope).cancel()
+        boot()
+        shadowOf(app.mainLooper).idle()
+        runBlocking { withTimeout(WAIT_MS) { while (notice() == null) delay(POLL_MS) } }
+        assertEquals(
+            "Protection is not working" to
+                "The site filter could not start and blocks nothing. Open EgtKorin to try again.",
+            notice()?.says(),
+        )
+    }
+
     @Test
     fun `a reboot with the filter off says nothing, with or without the consent`() {
         store(Settings(filterEnabled = false))
@@ -164,6 +226,7 @@ class FilterComesBackTest {
 
     private companion object {
         const val WAIT_MS = 30_000L
+        const val POLL_MS = 20L
         const val NATIVE_LOADER = "io.github.egt17baa.egtkorin.core.NativeLoader"
     }
 }

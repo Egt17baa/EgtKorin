@@ -732,8 +732,17 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   se intenta al abrir la app (`MainActivity.onResume`) y en las revisiones de 15 minutos de archivos y de apps: con el
   interruptor encendido, el permiso de VPN y el filtro parado, lo arranca. No toca los ajustes (una pausa sigue en
   pausa), no reintenta un filtro parado por un error suyo, y va por la cola de órdenes: un «apagar» o una revocación
-  anteriores ganan. Si tras el arranque del móvil Android rechaza el servicio o falta el permiso de VPN, una
-  notificación lo dice, con su motivo; se va sola cuando el filtro funciona o se apaga. En la portada, «Protección
+  anteriores ganan. **Nada de esto le quita el sitio a la VPN de otra app**: `VpnService.prepare`, con el permiso
+  concedido, desconecta la que haya y contesta «sí», así que antes se mira si hay una red `TRANSPORT_VPN` que no sea
+  nuestra (`OtherVpn`); si la hay, o no se puede saber, no se pregunta ni se arranca. Solo el interruptor, tocado por la
+  persona, llama a `prepare` sin mirar. Límites: una VPN de otra app que aún está conectando no tiene red y no se ve; y
+  Android no dice de quién es una VPN, así que la de un perfil de trabajo también cuenta como de otra app. Unos ajustes
+  que no se pueden leer no cuentan como «apagado» (`SettingsRepository.stored`). Tras el arranque del móvil, si la orden
+  no acaba en 5 s o falla se pide otra vez, con 3 s más (los avisos de Android dan 10 s como poco). Si Android rechaza el
+  servicio, falta el permiso de VPN, hay otra VPN o las dos veces quedan sin respuesta, una
+  notificación lo dice; se va sola cuando el filtro funciona o se apaga. En este último caso no se sabe si el interruptor
+  estaba encendido. Con los módulos de archivos y de apps apagados no hay revisión de 15 minutos: el siguiente intento es
+  al abrir la app. En la portada, «Protección
   desactivada» es solo para el interruptor apagado: encendido y sin filtro dice «La protección no está funcionando»
   (se puede ver un instante al abrir la app o al encender, hasta «Activando la protección…»). Con «VPN siempre activa» Android arranca el servicio (acción `android.net.VpnService`) y este marca el
   filtro como activo. `onRevoke` (otra VPN o el usuario) ⇒ `Off` y `filterEnabled = false`, y la instancia no
@@ -1507,6 +1516,8 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   de depuración `filter: Active` de ese arranque, hasta 180 s (los segundos, en el resumen); y con el receptor de
   arranque de la propia app desactivado, reiniciar, ver que en 30 s nada lo arranca, abrir la app y exigir lo mismo. La
   CI lo lee antes de la prueba que lo comprueba, porque `am instrument` para la app.
+- `filter/OtherVpnEndToEndTest`: la APK de pruebas conecta una VPN propia (`OtherVpnService`, otro paquete) con el filtro
+  encendido y parado; abrir la app no la desconecta en 5 s, y el interruptor sí.
 - **`RealtimeMatrixTest`** (`files/`, cierre R15): la matriz que prueba el
   «Tiempo real» por versión de Android. Doce filas: escritura directa en Download, nombre temporal y renombrado,
   descarga real de `DownloadManager` desde un `ServerSocket` de la propia prueba (`LoopbackHttpServer`, 127.0.0.1),
@@ -1985,6 +1996,10 @@ probar.
   el filtro vuelve sin tocar el interruptor.
   **Daño.** **Prueba:** `the_filter_comes_back_by_itself_after_a_reboot`, `opening_the_app_brings_the_filter_back`.
   **Pendiente del móvil.**
+- **Otra VPN, con el filtro encendido y parado**: conectar la de otra app, comprobar que el interruptor de EgtKorin sigue
+  encendido, abrir y cerrar EgtKorin y esperar 20 minutos → la otra sigue conectada y la portada dice «La protección no
+  está funcionando». Si al conectarla EgtKorin se apaga solo, el caso no se da: anotarlo.
+  **Daño.** **Prueba:** `opening_the_app_does_not_disconnect_another_vpn_and_the_switch_does`. **Pendiente del móvil.**
 - **VPN siempre activa**, sin bloquear, en un móvil que la ofrezca → al reiniciar, el filtro vuelve solo.
   **Daño.** **Pendiente del móvil.**
 - **VPN siempre activa con «Bloquear conexiones sin VPN»**: lo que dice la comprobación manual del filtro, antes de esta

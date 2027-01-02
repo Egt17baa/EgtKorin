@@ -3,7 +3,12 @@
 package io.github.egt17baa.egtkorin.filter
 
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
+import java.util.concurrent.atomic.AtomicReference
+
+/** The second try after a reboot: with [FILTER_COMMAND_LIMIT_MS], under the shortest broadcast limit (10 s). */
+internal const val BOOT_RETRY_LIMIT_MS = 3_000L
 
 /** What [FilterResume] found, and did. */
 internal enum class ResumeOutcome {
@@ -15,26 +20,42 @@ internal enum class ResumeOutcome {
     /** Android refused the service: the status says it ([FilterStatus.reportStartFailure]). */
     REFUSED,
 
-    /** The app has no VPN consent now (another VPN took it, or the user withdrew it): nothing was started. */
+    /** Another app's VPN is connected, and only the person may take its place: nothing was asked nor started. */
+    OTHER_VPN,
+
+    /** The app has no VPN consent now (the user withdrew it, or Android keeps another VPN always on). */
     NO_CONSENT,
+
+    /** Not known whether another VPN is connected, or the switch is on: nothing was asked nor started. */
+    UNKNOWN,
 }
 
 /**
  * Starts the filter that the user left on and that does not run: after a reboot or an update ([BootReceiver]), and
  * again at every app open and every 15-minute check, for a phone that does not let the app start by itself. Run on the
  * app's command queue ([FilterController.resumeIfWanted]): an off or a revocation asked for before always wins. It
- * never writes the settings, so a pause goes on. [consent]: whether the app may open the tunnel without asking.
+ * never writes the settings, so a pause goes on. Settings that cannot be read are waited for, never taken as «off».
+ * [consent]: whether the app may open the tunnel without asking; it takes down any [otherVpn] ([OtherVpn]), so it is
+ * called only when there is none for sure.
  */
 internal class FilterResume(
     private val settings: SettingsRepository,
     private val status: FilterStatus,
+    private val otherVpn: () -> Boolean?,
     private val consent: () -> Boolean,
     private val start: () -> Boolean,
 ) {
     suspend fun run(): ResumeOutcome {
-        val needed = settings.settings.first().filterEnabled && status.canResume()
+        val needed = settings.stored.first().filterEnabled && status.canResume()
+        return if (needed) resume() else ResumeOutcome.NOT_NEEDED
+    }
+
+    private fun resume(): ResumeOutcome {
+        val other = otherVpn()
         return when {
-            !needed -> ResumeOutcome.NOT_NEEDED
+            other == null -> ResumeOutcome.UNKNOWN
+
+            other -> ResumeOutcome.OTHER_VPN
 
             !consent() -> ResumeOutcome.NO_CONSENT
 
@@ -46,4 +67,36 @@ internal class FilterResume(
             else -> ResumeOutcome.NOT_NEEDED
         }
     }
+}
+
+/**
+ * Asks for the filter back after a reboot, and once more if that gave no answer (abandoned at its limit, dropped, or
+ * failed: a phone that has just started is slow): [said] gets what was done, [ResumeOutcome.UNKNOWN] if the second
+ * gave none either. [ask] is [FilterController.resumeIfWanted]. The job returned always completes, after [said].
+ */
+internal fun resumeTwice(
+    ask: (Long, (ResumeOutcome) -> Unit) -> Job,
+    said: (ResumeOutcome) -> Unit,
+): Job {
+    fun attempt(
+        limitMs: Long,
+        ended: (ResumeOutcome) -> Unit,
+    ) {
+        val outcome = AtomicReference(ResumeOutcome.UNKNOWN)
+        finishWhenEnded(ask(limitMs, outcome::set)) { ended(outcome.get()) }
+    }
+
+    val done = Job()
+
+    fun end(outcome: ResumeOutcome) {
+        try {
+            said(outcome)
+        } finally {
+            done.complete()
+        }
+    }
+    attempt(FILTER_COMMAND_LIMIT_MS) { first ->
+        if (first == ResumeOutcome.UNKNOWN) attempt(BOOT_RETRY_LIMIT_MS, ::end) else end(first)
+    }
+    return done
 }

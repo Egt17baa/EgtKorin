@@ -4,7 +4,9 @@ package io.github.egt17baa.egtkorin.filter
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.VpnService
+import android.os.Process
 import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.data.AllowedDomainDao
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
@@ -154,7 +156,10 @@ class FilterController(
     override val operatorFallback: StateFlow<Boolean> = graph.filterStatus.operatorFallback.asStateFlow()
     override val listsLoadedAtUnix: StateFlow<Long?> = graph.filterStatus.listsLoadedAtUnix.asStateFlow()
 
-    /** The system's VPN consent screen to show first, or null if the app may already open the tunnel. */
+    /**
+     * The system's VPN consent screen to show first, or null if the app may already open the tunnel. Only for the
+     * person's own tap on the switch: it disconnects another app's VPN ([OtherVpn]).
+     */
     fun prepareIntent(): Intent? = VpnService.prepare(app)
 
     /**
@@ -172,13 +177,27 @@ class FilterController(
 
     /**
      * Starts the filter again if the user left it on and it does not run ([FilterResume]); [said] gets what was done,
-     * on the command queue. Nothing is said when the switch could not be read (logged).
+     * on the command queue. Nothing is said when it has not ended in [limitMs] (logged).
      */
-    internal fun resumeIfWanted(said: (ResumeOutcome) -> Unit = {}): Job =
-        launch {
-            val consent = { VpnService.prepare(app) == null }
-            said(FilterResume(graph.settings, graph.filterStatus, consent) { EgtKorinVpnService.start(app) }.run())
+    internal fun resumeIfWanted(
+        limitMs: Long = FILTER_COMMAND_LIMIT_MS,
+        said: (ResumeOutcome) -> Unit = {},
+    ): Job =
+        serial.submit(limitMs) {
+            val otherVpn = OtherVpn(app.getSystemService(ConnectivityManager::class.java), Process.myUid())
+            val resume =
+                FilterResume(
+                    graph.settings,
+                    graph.filterStatus,
+                    otherVpn = otherVpn::connected,
+                    consent = { VpnService.prepare(app) == null },
+                    start = { EgtKorinVpnService.start(app) },
+                )
+            said(resume.run())
         }
+
+    /** [resumeIfWanted] after a reboot or an update, where nobody is looking: never without an answer. */
+    internal fun resumeAfterBoot(said: (ResumeOutcome) -> Unit): Job = resumeTwice(::resumeIfWanted, said)
 
     /** Turns the filter off; the running service sees it and closes the tunnel. */
     override fun stop() {

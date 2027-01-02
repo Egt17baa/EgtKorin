@@ -38,24 +38,30 @@ class SerialCommands(
     // never sees it. The channel reports every such command here. The other completers: the consumer for the
     // command it took, the drain below for commands still buffered at close, and [submit] for a refused send.
     private val queue =
-        Channel<Pair<suspend () -> Unit, CompletableJob>>(Channel.UNLIMITED) { (_, done) -> done.end(false) }
+        Channel<Queued>(Channel.UNLIMITED) { it.done.end(false) }
+
+    private class Queued(
+        val command: suspend () -> Unit,
+        val limitMs: Long,
+        val done: CompletableJob,
+    )
 
     init {
         require(limitMs > 0) { "command limit must be positive: $limitMs ms" }
         val consumer =
             scope.launch {
-                for ((command, done) in queue) {
+                for (next in queue) {
                     var worker: Job? = null
                     try {
                         // A command already in the channel is taken without suspending, so without a
                         // cancellation check: once the scope ended, it must not start.
                         currentCoroutineContext().ensureActive()
-                        worker = scope.launch { runContained(command) }
-                        awaitWithinLimit(worker)
+                        worker = scope.launch { runContained(next.command) }
+                        awaitWithinLimit(worker, next.limitMs)
                     } finally {
                         // From the command's own end, not from how the wait ended: a command that finished
                         // just as the scope ended still ran to its end.
-                        done.end(ranToEnd = worker != null && worker.isCompleted && !worker.isCancelled)
+                        next.done.end(ranToEnd = worker != null && worker.isCompleted && !worker.isCancelled)
                     }
                 }
             }
@@ -67,14 +73,15 @@ class SerialCommands(
             queue.close()
             var left = queue.tryReceive().getOrNull()
             while (left != null) {
-                left.second.end(false)
+                left.done.end(false)
                 left = queue.tryReceive().getOrNull()
             }
         }
     }
 
     /**
-     * Queues [command] and returns a job that always completes, so `join()` always returns:
+     * Queues [command], which may run for [limitMs], and returns a job that always completes, so `join()` always
+     * returns:
      * - normally once the command ran to its end, also when it threw (that is logged);
      * - cancelled ([Job.isCancelled]) when it did not: refused by a queue whose scope ended, dropped when the
      *   scope ended before it ran, interrupted by the scope ending while it ran, or abandoned at the limit.
@@ -88,9 +95,12 @@ class SerialCommands(
      * `invokeOnCompletion` handlers only, and never make the returned job the parent of another job: a
      * handler that runs while the job is cancelling and throws would leave it cancelling, never completed.
      */
-    fun submit(command: suspend () -> Unit): Job {
+    fun submit(
+        limitMs: Long = this.limitMs,
+        command: suspend () -> Unit,
+    ): Job {
         val done = Job()
-        if (queue.trySend(command to done).isFailure) done.end(false)
+        if (queue.trySend(Queued(command, limitMs, done)).isFailure) done.end(false)
         return done
     }
 
@@ -100,7 +110,10 @@ class SerialCommands(
      * still running then is cancelled and not waited for (abandoned); so is one still running when the
      * queue's scope ends.
      */
-    private suspend fun awaitWithinLimit(worker: Job) {
+    private suspend fun awaitWithinLimit(
+        worker: Job,
+        limitMs: Long,
+    ) {
         try {
             val ended = withTimeoutOrNull(limitMs) { worker.join() } != null
             if (!ended && !worker.isCompleted) safeLog("filter command abandoned after $limitMs ms")

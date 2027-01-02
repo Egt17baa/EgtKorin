@@ -11,7 +11,8 @@
      Plan 5c Task 24: three activities of «another app» for the link checker's tests. ForeignAppActivity selects its own
      text and sends it to the app as a browser does (PROCESS_TEXT, SEND), so the app's screen lands in its task;
      CameraHolderActivity opens the camera and keeps it (CAMERA is for it, granted by the test); ReaderActivity takes a
-     text selected in the app's own field (PROCESS_TEXT) and does not hide the screen under it. -->
+     text selected in the app's own field (PROCESS_TEXT) and does not hide the screen under it.
+     OtherVpnActivity connects and disconnects the VPN of «another app» (OtherVpnService, OtherVpnEndToEndTest). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.CAMERA" />
@@ -54,6 +55,19 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+        <activity
+            android:name="io.github.egt17baa.egtkorin.filter.OtherVpnActivity"
+            android:exported="true"
+            android:taskAffinity="io.github.egt17baa.egtkorin.test.vpn"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+        <service
+            android:name="io.github.egt17baa.egtkorin.filter.OtherVpnService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
         <provider
             android:name="io.github.egt17baa.egtkorin.files.TestDocumentsProvider"
             android:authorities="io.github.egt17baa.egtkorin.test.documents"
