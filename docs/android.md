@@ -4097,7 +4097,8 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   cada ABI y los de la app en los `classes*.dex`, estén en la APK debug y en ninguna parte de la de release
   (`scripts/check_apk_contents.py`; el job de la APK de prueba lo ejecuta sobre la suya); que el `assets/trackers.json` de la APK debug sea `data/trackers.json` más la
   firma `e2e-test`, ordenado por id; que `NOTICE` atribuya cada fuente con licencia de atribución del
-  `assets/lists/manifest.json` de la APK de release (`scripts/check_notice_covers.py`); la
+  `assets/lists/manifest.json` de la APK de release (`scripts/check_notice_covers.py`); que en esa APK la app y su
+  biblioteca se encuentren por su nombre (`scripts/check_apk_jni.py`); la
   reproducibilidad de `verification-metadata.xml`, y la subida del APK de depuración como artefacto (7 días).
 - **reproducible**: descarga y verifica una vez la instantánea de listas, comprueba que `NOTICE` atribuya sus fuentes
   con licencia de atribución (`scripts/check_notice_covers.py`), copia el árbol con `git archive` a dos

@@ -165,6 +165,17 @@ class Workflow(unittest.TestCase):
             self.assertIn("VERSION_NAME: ${{ needs.build.outputs.version_name }}", step)
             self.assertNotIn("continue-on-error", step)
 
+    def test_the_build_looks_at_the_release_apk_as_r8_leaves_it(self):
+        from test_jdk import steps
+        from test_workflow_needs import job_block
+        found = ["\n".join(s) for s in steps(job_block("android.yml", "build"))]
+        at = next(i for i, s in enumerate(found) if "check_apk_jni.py" in s)
+        self.assertIn("python3 -I scripts/check_apk_jni.py android/app/build/outputs/apk/release/app-release-unsigned.apk",
+                      found[at])
+        self.assertLess(next(i for i, s in enumerate(found) if ":app:assembleRelease" in s), at)
+        for how in ("continue-on-error", "        if:"):
+            self.assertNotIn(how, found[at])
+
 
 if __name__ == "__main__":
     unittest.main()

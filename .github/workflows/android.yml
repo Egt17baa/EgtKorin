@@ -329,6 +329,9 @@ jobs:
           print("ok debug assets/trackers.json: %d trackers, e2e-test included" % len(ids))
           PY
           rm -rf "$x"
+      # R8 could change the names by which the app and the engine find each other.
+      - name: the app and its native library find each other (release APK)
+        run: python3 -I scripts/check_apk_jni.py android/app/build/outputs/apk/release/app-release-unsigned.apk
       # data/trackers.json ships as the asset trackers.json: the release APK must carry it byte for byte.
       - name: trackers.json asset is data/trackers.json (release APK)
         run: |
