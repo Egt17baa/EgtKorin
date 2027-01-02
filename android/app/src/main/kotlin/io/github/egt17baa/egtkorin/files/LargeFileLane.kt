@@ -65,6 +65,9 @@ class LargeFileLane(
     /** Whether the run of now may go on. */
     private var allowed: () -> Boolean = mayRun
 
+    /** Whether the person asked for the file ([look]). */
+    private var wanted = false
+
     /** Whether this run has read something already. */
     private var busied = false
 
@@ -78,6 +81,7 @@ class LargeFileLane(
         if (!one.tryLock()) return
         try {
             allowed = { asked.get() == 0 && mayRun() }
+            wanted = false
             work(elapsedMs() + runMs)
         } finally {
             one.unlock()
@@ -101,6 +105,7 @@ class LargeFileLane(
         }
         try {
             allowed = mayGoOn
+            wanted = true
             busied = false
             var row = waiting(path)
             while (row != null && allowed()) {
@@ -151,7 +156,7 @@ class LargeFileLane(
         }
         val ended = endOf(row, place)
         if (ended != null) return end(row, place, ended)
-        if (row.sha256 == null && busied) return Step.PASS
+        if (row.sha256 == null && (busied || rests(place))) return Step.PASS
         val file = openOrNull(path) ?: return Step.PASS
         busied = true
         return file.use {
@@ -167,6 +172,10 @@ class LargeFileLane(
         val row: FileScanResultEntity?,
         val place: LargeFileProgressEntity?,
     )
+
+    /** Its hash was cut too many times in a row: one try a day, unless the person asks for it. */
+    private fun rests(place: LargeFileProgressEntity): Boolean =
+        !wanted && place.cuts >= LargeFileRules.HASH_CUTS && clock() - place.cutAtMs in 0 until LargeFileRules.DAY_MS
 
     /** Why nothing more of the file at [place] is to be read; null: it goes on. */
     private fun endOf(
@@ -184,7 +193,7 @@ class LargeFileLane(
      * The hash of a file of over 4 GiB (10 minutes at most, as a whole run, so it is the first thing in one): each
      * start is counted first, in case nobody is left to say how it ended. Then the queue goes on with it as with any
      * other file. Left before its end ([whileAllowed]), that start does not count, unless it had a whole run for
-     * itself.
+     * itself: it is one more of its cuts ([rests]), if it was not the person who asked.
      */
     @Suppress("ReturnCount") // One exit per way it does not reach its end.
     private suspend fun hash(
@@ -192,12 +201,13 @@ class LargeFileLane(
         row: FileScanResultEntity,
         place: LargeFileProgressEntity,
     ): Step {
-        val begun = place.copy(deaths = place.deaths + 1)
+        val begun = place.copy(deaths = place.deaths + 1, cuts = 0)
         if (!rows.setProgress(place, begun)) return Step.PASS
         val start = elapsedMs()
 
         suspend fun left() {
-            if (elapsedMs() - start < RUN_MS) rows.setProgress(begun, place)
+            val cut = if (wanted) place else place.copy(cuts = place.cuts + 1, cutAtMs = clock())
+            if (elapsedMs() - start < RUN_MS) rows.setProgress(begun, cut)
         }
         val hash = whileAllowed(::left) { engine.hashLarge(file) } ?: return Step.STOP
         return withContext(NonCancellable) {
@@ -313,7 +323,8 @@ class LargeFileLane(
         page: FilePage,
     ): Boolean {
         val end = LargeFileRules.joined(row, page.scan, page.next, place.cursor.isEmpty(), listAt = null)
-        return end.status == FileStatus.COMPLETE && end.verdict != FileVerdict.KNOWN_MALWARE
+        // A list that comes later takes that reason away without opening the file.
+        return LargeFileRules.onlyWithoutList(end.issues) && end.verdict != FileVerdict.KNOWN_MALWARE
     }
 
     private fun FilePage.with(issue: String): FilePage {

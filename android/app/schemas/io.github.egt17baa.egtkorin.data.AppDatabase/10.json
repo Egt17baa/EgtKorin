@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 10,
-    "identityHash": "fd4763b1e6f3c23896ae34cb1568df6d",
+    "identityHash": "825d4aeaf0d3f8c2e5cf631df1bc3338",
     "entities": [
       {
         "tableName": "block_events",
@@ -667,7 +667,7 @@
       },
       {
         "tableName": "large_file_progress",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`path` TEXT NOT NULL, `analyzerVersion` INTEGER NOT NULL, `cursor` TEXT NOT NULL, `pages` INTEGER NOT NULL, `spentMs` INTEGER NOT NULL, `deaths` INTEGER NOT NULL, `killed` INTEGER NOT NULL, `restarts` INTEGER NOT NULL, PRIMARY KEY(`path`), FOREIGN KEY(`path`) REFERENCES `file_scan_results`(`path`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`path` TEXT NOT NULL, `analyzerVersion` INTEGER NOT NULL, `cursor` TEXT NOT NULL, `pages` INTEGER NOT NULL, `spentMs` INTEGER NOT NULL, `deaths` INTEGER NOT NULL, `killed` INTEGER NOT NULL, `restarts` INTEGER NOT NULL, `cuts` INTEGER NOT NULL, `cutAtMs` INTEGER NOT NULL, PRIMARY KEY(`path`), FOREIGN KEY(`path`) REFERENCES `file_scan_results`(`path`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "path",
@@ -716,6 +716,18 @@
             "columnName": "restarts",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "cuts",
+            "columnName": "cuts",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cutAtMs",
+            "columnName": "cutAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
           }
         ],
         "primaryKey": {
@@ -741,7 +753,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'fd4763b1e6f3c23896ae34cb1568df6d')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '825d4aeaf0d3f8c2e5cf631df1bc3338')"
     ]
   }
 }

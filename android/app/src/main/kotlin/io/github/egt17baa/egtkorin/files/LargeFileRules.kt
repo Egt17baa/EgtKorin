@@ -28,6 +28,10 @@ internal object LargeFileRules {
     /** The same for the hash of a file of over 4 GiB, which nothing can cut short. */
     const val HASH_STARTS = 3
 
+    /** Cut this many times in a row before its end, that hash is tried once in [DAY_MS] at most. */
+    const val HASH_CUTS = 3
+    const val DAY_MS = 24 * 60 * 60_000L
+
     /** How many times a file that changed is begun again. */
     const val RESTARTS = 1
 
@@ -42,6 +46,9 @@ internal object LargeFileRules {
 
     /** What the hash step said, which stays when the file is read from its first page again. */
     private val OF_THE_HASH = setOf(NO_HASH_LIST, "result_limit", ENGINE_UNAVAILABLE)
+
+    /** Nothing against the file in [issues], but that there was no list to compare it with. */
+    fun onlyWithoutList(issues: List<String>): Boolean = issues.all { it == NO_HASH_LIST }
 
     /**
      * [row] with what one more page says, [page]: bad news is there at once, and the row is complete only with the last

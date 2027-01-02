@@ -215,7 +215,8 @@ val MIGRATION_9_10: Migration =
                 "CREATE TABLE IF NOT EXISTS `large_file_progress` (" +
                     "`path` TEXT NOT NULL, `analyzerVersion` INTEGER NOT NULL, `cursor` TEXT NOT NULL, " +
                     "`pages` INTEGER NOT NULL, `spentMs` INTEGER NOT NULL, `deaths` INTEGER NOT NULL, " +
-                    "`killed` INTEGER NOT NULL, `restarts` INTEGER NOT NULL, PRIMARY KEY(`path`), " +
+                    "`killed` INTEGER NOT NULL, `restarts` INTEGER NOT NULL, `cuts` INTEGER NOT NULL, " +
+                    "`cutAtMs` INTEGER NOT NULL, PRIMARY KEY(`path`), " +
                     "FOREIGN KEY(`path`) REFERENCES `file_scan_results`(`path`) " +
                     "ON UPDATE NO ACTION ON DELETE CASCADE )",
             )

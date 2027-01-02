@@ -14,6 +14,7 @@ import androidx.room.PrimaryKey
  * hashed yet). [pages]: how many were read. [spentMs]: what the file has taken of its time, counted before each page is
  * asked for, so one that never ends is counted too. [deaths]: how many times what comes next was begun and did not end;
  * [killed]: whether Android ended every one of those. [restarts]: how many times it changed and was begun again.
+ * [cuts]: how many times in a row its hash was left before its end, the last one at [cutAtMs] (a file of over 4 GiB).
  */
 @Entity(
     tableName = "large_file_progress",
@@ -35,4 +36,6 @@ data class LargeFileProgressEntity(
     val deaths: Int,
     val killed: Boolean,
     val restarts: Int,
+    val cuts: Int = 0,
+    val cutAtMs: Long = 0,
 )

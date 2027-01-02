@@ -3643,7 +3643,7 @@ probar.
       dispositivo, número, tamaño y fechas con los de su fila. Si algo cambia se vuelve a hashear: con los mismos bytes
       sigue en su página; con otros, o si lo dice el motor, empieza de nuevo una vez y la segunda acaba parcial
       (`changed`). Lo que dijo una página de un archivo que cambió no cuenta. Fuera de un volumen emulado (una tarjeta),
-      donde esas fechas no bastan, el archivo se hashea entero otra vez antes de darlo por completo; si ese hash no sale,
+      donde esas fechas no bastan, el archivo se hashea entero otra vez antes de darlo por completo, también si solo le falta una lista; si ese hash no sale,
       queda parcial con su motivo.
     - **Lista nueva:** lo ya leído (los hashes guardados, aunque la fila sea parcial) se compara sin abrir el archivo;
       si uno está en la lista, el archivo se abre, se comprueba que tiene los mismos bytes y se mueve. Si solo faltaba
@@ -3653,7 +3653,8 @@ probar.
       minutos por archivo (`time_limit`; el tiempo de una página se apunta antes de pedirla), con dos muertes del
       analizador en la misma página (`analyzer_died`, o `analyzer_killed` si las dos las causó Android), con una página que no contesta o contesta mal, o con un hash de
       más de 4 GiB que no acaba (`too_large`; cortado tras ocupar él solo una tanda entera de 9 minutos, sí cuenta
-      como comienzo). Volver a hashearlo porque cambió su fecha también gasta de sus 15 minutos. Más de 10 000
+      como comienzo; cortado antes tres veces seguidas, se intenta una vez al día como mucho, salvo con «Mirar ahora», y
+      sigue diciendo que no se ha comparado). Volver a hashearlo porque cambió su fecha también gasta de sus 15 minutos. Más de 10 000
       entradas o 1000 hallazgos entre todas las páginas (o 256 KiB de rutas de hallazgos) lo acaban, parcial, con el
       motivo de ese límite.
   - **Manual:** `files-full` (`graph.scanFilesNow()`, `KEEP`; `graph.cancelFullFileScan()`), modo `MANUAL`, con

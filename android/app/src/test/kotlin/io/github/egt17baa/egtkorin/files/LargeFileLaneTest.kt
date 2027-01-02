@@ -716,7 +716,8 @@ class LargeFileLaneTest {
                     awaitCancellation()
                 }
                 turn()
-                assertEquals(before, place(f))
+                assertEquals(before?.copy(cuts = it + 1, cutAtMs = now), place(f))
+                now += DAY_MS
             }
             // Android stops the turn, or the person does.
             allows = { true }
@@ -739,14 +740,81 @@ class LargeFileLaneTest {
             val run = launch { lane(disk).run() }
             begun.await()
             run.cancelAndJoin()
-            assertEquals(before, place(f))
+            assertEquals(before?.copy(cuts = 5, cutAtMs = now), place(f))
             assertEquals(listOf("large_not_compared"), row(f)!!.issues)
 
             engine.hashing = {}
+            now += DAY_MS
             turn()
             assertEquals(6, engine.largeHashes.size)
             assertNotNull(row(f)!!.sha256)
         }
+
+    /**
+     * Cut three times in a row, it is tried once a day at most, and goes on saying that it was not compared; the others
+     * do not wait for it, and when the person asks for it, it is read.
+     */
+    @Test
+    fun over_4_gib_a_hash_that_is_always_cut_is_tried_once_a_day() {
+        val f = large("v.iso", FOUR_GIB)
+        engine.looks["v.iso"] = look("structure_too_large")
+        engine.hashing = {
+            elapsed += 60_000L
+            allows = { false }
+            awaitCancellation()
+        }
+
+        fun tries(): Int {
+            allows = { true }
+            turn()
+            return engine.largeHashes.size
+        }
+        assertEquals(listOf(1, 2, 3, 3, 3), List(5) { tries() })
+        assertEquals(listOf("large_not_compared") to FileStatus.PARTIAL, row(f)!!.issues to row(f)!!.status)
+        assertTrue(FileLimits.waits(row(f)!!))
+        val other = zip("a.zip", "" to Said(1..2))
+        allows = { true }
+        turn()
+        assertEquals("another one", FileStatus.COMPLETE, row(other)!!.status)
+        now += DAY_MS - 1
+        assertEquals(3, tries())
+        now += 1
+        assertEquals("one more", listOf(4, 4), List(2) { tries() })
+        now -= 1
+        assertEquals("the clock was set back: how long it was is not known", 5, tries())
+        assertEquals("it was read whole by none", 0, place(f)?.deaths)
+
+        // The person asks, and leaves it: that is not one more.
+        val cut = place(f)
+        allows = { true }
+        runBlocking { assertFalse(lane().look(f.path, { allows() }) {}) }
+        assertEquals(6, engine.largeHashes.size)
+        assertEquals(cut, place(f))
+        engine.hashing = {}
+        allows = { true }
+        runBlocking { assertTrue(lane().look(f.path, { allows() }) {}) }
+        assertNotNull(row(f)!!.sha256)
+    }
+
+    /** Only the ones in a row count. */
+    @Test
+    fun over_4_gib_a_hash_that_was_read_to_an_error_begins_its_cuts_again() {
+        val f = large("v.iso", FOUR_GIB)
+        val cut: suspend () -> Unit = {
+            allows = { false }
+            awaitCancellation()
+        }
+        engine.hashing = cut
+        repeat(2) {
+            allows = { true }
+            turn()
+        }
+        engine.hashing = {}
+        engine.largeIssue["v.iso"] = "unreadable"
+        allows = { true }
+        turn()
+        assertEquals(0 to 1, place(f)?.let { it.cuts to it.deaths })
+    }
 
     /** One that fills the turn that Android gives and is cut each time has an end too. */
     @Test
@@ -1024,6 +1092,17 @@ class LargeFileLaneTest {
         turn()
         assertEquals(listOf("changed") to FileStatus.PARTIAL, row(g)!!.issues to row(g)!!.status)
         assertEquals(listOf("", "1", "", "1"), cursors("c.zip"))
+    }
+
+    /** Without a list it is not complete yet, and the list that comes later does not open it: so it is hashed now. */
+    @Test
+    fun in_a_card_a_file_that_only_waits_for_a_list_is_hashed_again_too() {
+        emulated = false
+        listAt = null
+        val f = zip("a.zip", "" to Said(1..1, issues = listOf("no_hash_list")))
+        turn()
+        assertEquals(listOf("no_hash_list"), row(f)!!.issues)
+        assertEquals(listOf("a.zip"), engine.largeHashes)
     }
 
     /** It cannot be hashed again: what was read stays, and it is not complete. */
@@ -1444,6 +1523,7 @@ class LargeFileLaneTest {
         const val LIST_AT = 1_700_000_000L
         const val NOW = 1_800_000_000_000L
         const val HOUR_MS = 3_600_000L
+        const val DAY_MS = 24 * HOUR_MS
         const val THREE_DAYS = 3 * 24 * HOUR_MS
         const val LARGE = EntryHashes.LARGE_FILE_BYTES
         const val FOUR_GIB = 4L shl 30

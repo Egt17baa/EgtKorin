@@ -503,7 +503,7 @@ class MigrationTest {
             assertEquals(before, OldDatabases.dump(context))
 
             val again = AppDatabase.build(context).also { db = it }
-            val progress = LargeFileProgressEntity("/s/a.apk", 5, "3:x", 2, 6_000, 1, true, 0)
+            val progress = LargeFileProgressEntity("/s/a.apk", 5, "3:x", 2, 6_000, 1, true, 0, 2, 7_000)
             val row = checkNotNull(again.fileScans().get("/s/a.apk"))
             again.fileEntryHashes().writeRow(row, null, progress)
             assertEquals(progress, again.fileEntryHashes().progressOf("/s/a.apk"))
