@@ -129,6 +129,25 @@ class Release(unittest.TestCase):
         create = self.step("publish", "create release")
         self.assertIn('"$RUNNER_TEMP/lists-legal"/*', create[create.index("gh release create"):])
 
+    def test_a_published_release_has_its_own_sources(self):
+        # lists-current takes the source of a withheld kind away: no release of an APK may send there for it.
+        publish = "\n".join(l for s in steps(job_block("release.yml", "publish")) for l in s)
+        texts = [(ROOT / "android/app/src/main/res" / d / "strings.xml").read_text(encoding="utf-8") for d in ("values", "values-es")]
+        self.assertEqual(elsewhere(publish, texts), [])
+        link = "https://github.com/o/r/releases/tag/lists-current"
+        for bad in (publish.replace("Código fuente correspondiente:", "Fuentes de las listas: %s. Código fuente correspondiente:" % link),
+                    publish.replace("          gh release create", "          gh release download lists-current\n          gh release create")):
+            self.assertNotEqual(bad, publish)
+            self.assertEqual(elsewhere(bad, texts), ["the release depends on lists-current"])
+        bad = publish.replace("name: release-lists-legal", "name: other")
+        self.assertEqual(elsewhere(bad, texts), ["the sources attached are not those of the build"])
+        for n, (said, other) in enumerate((("is attached to the release of this EgtKorin version", "is in lists-current"),
+                                           ("se adjunta a la publicación de esta versión de EgtKorin", "está en lists-current"))):
+            changed = list(texts)
+            changed[n] = texts[n].replace(said, other)
+            self.assertNotEqual(changed, texts)
+            self.assertEqual(elsewhere(publish, changed), ["the app does not say that the source is with its own release"])
+
     def test_the_apk_takes_a_copyleft_list_only_while_the_release_attaches_its_source(self):
         # The Licences screen says that the source of such a list is attached: one of the two has to make it true.
         gradle = (ROOT / "android/app/build.gradle.kts").read_text(encoding="utf-8")
@@ -145,6 +164,22 @@ class Release(unittest.TestCase):
             self.assertEqual(problems(bad, refuses.replace('add("--refuse', '// add("--refuse')), problems(bad, gradle))
         self.assertEqual(problems(publish, refuses), ["the APK refuses copyleft lists, which the release could attach: "
                                                       "it cannot be built with the published ones"])
+
+
+def elsewhere(publish, texts):
+    """Why the sources of the lists of a published APK would not be all in its own release: of the publish job of
+    release.yml and of the texts of the app, in English and Spanish."""
+    out = []
+    if "lists-current" in publish:
+        out.append("the release depends on lists-current")
+    if "name: release-lists-legal\n          path: ${{ runner.temp }}/lists-legal" not in publish:
+        out.append("the sources attached are not those of the build")
+    said = ("attached to the release of this EgtKorin version", "se adjunta a la publicación de esta versión de EgtKorin")
+    for text, words in zip(texts, said):
+        line = next(l for l in text.split("\n") if 'name="licenses_list_with_source"' in l)
+        if words not in line:
+            out.append("the app does not say that the source is with its own release")
+    return out
 
 
 def problems(publish, gradle):

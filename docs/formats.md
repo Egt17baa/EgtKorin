@@ -2643,7 +2643,9 @@ las fuentes, y una prueba ata las dos cosas. Deja ambos en `<dir>`, junto a la i
 los adjunta a la release del APK, `list-licences.json` siempre: `scripts/check_list_sources.py` exige que sean los de la
 instantánea de esa APK, al compilarla y otra vez antes de publicar, y sin ellos no hay release (un ensayo lo dice y
 sigue). En `lists-current`, la fuente adjunta de una lista que lleva la APK de alguna release no se borra al cambiar la
-lista; si no se puede leer qué llevan, no se borra ninguna. Un tipo retenido sí retira la suya. El APK copia `list-licences.json` a sus activos, y la pantalla «Licencias» nombra la licencia de cada lista incluida y, si es copyleft, dice que su
+lista; si no se puede leer qué llevan, no se borra ninguna. Un tipo retenido sí retira la suya,
+también si la lleva una APK: cada release de la APK tiene adjuntas sus propias copias y las conserva, y ni sus notas ni la
+app remiten a `lists-current` para ellas. El APK copia `list-licences.json` a sus activos, y la pantalla «Licencias» nombra la licencia de cada lista incluida y, si es copyleft, dice que su
 fuente se adjunta a la publicación de esa versión, con su enlace. La app solo acepta las licencias que el proyecto
 puede producir (Apache-2.0, GPL-3.0-only, CC-BY-SA-4.0 y MPL-2.0, esta solo en `psl`), cada una con fuente adjunta
 si y solo si es copyleft. Sin el fichero, o con uno que no cumple esto, dice que no puede verificar la licencia de las

@@ -83,14 +83,14 @@ class FakeApi:
     """Records every call. Assets are dicts; duplicates and non-"uploaded" states can be seeded."""
 
     def __init__(self, store=None, release=True, fail_upload=None, extra=(), states=None, fail_after=None,
-                 body=None, keep_on_delete=()):
+                 body=None, keep_on_delete=(), apk_sources=frozenset()):
         self.calls = []
         self.release = release
         self.body = CURRENT_NOTES if body is None else body
         self.fail_upload = fail_upload
         self.fail_after = fail_after  # upload this name fails with 5xx-style ApiError
         self.keep_on_delete = set(keep_on_delete)
-        self.apk_sources = set()  # the source assets of the releases with an APK; None: they cannot be read
+        self.apk_sources = apk_sources  # the source assets of the releases with an APK; None: they cannot be read
         self.next_id = 100
         self.assets = []
         for n, d in list(dict(store or {}).items()) + list(extra):
@@ -857,6 +857,13 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(pl.withheld_assets(["trackers-cccccccccccccccc.kfl", "source-trackers-cccccccccccccccc"
                                              ".tar.gz", "ads-1111111111111111.kfl", "manifest.json"], ["trackers"]),
                          ["source-trackers-cccccccccccccccc.tar.gz", "trackers-cccccccccccccccc.kfl"])
+
+    def test_the_source_of_a_withheld_kind_goes_even_if_an_apk_carries_its_list(self):
+        # Decided: the release of that APK has its own copy attached (test_check_list_sources.py), and keeps it.
+        for known in ({"source-trackers-cccccccccccccccc.tar.gz"}, None):
+            api, (code, _, err) = self.withheld_run(apk_sources=known)
+            self.assertEqual(code, 0, err)
+            self.assertNotIn("source-trackers-cccccccccccccccc.tar.gz", api.store)
 
     def test_withheld_notes_go_with_the_list_gone_from_the_live_release(self):
         # Counsel's condition (d) of T-WITHHELD-1: notes saying a list is «no longer offered for download here» go
