@@ -70,6 +70,9 @@ class LargeFileLane(
     /** Whether this run has read something already. */
     private var busied = false
 
+    /** [FileScanQueue.listsSince] of the step of now, for every write of it. */
+    private var since = 0
+
     private enum class Step { ON, PASS, STOP }
 
     /** Whether a file waits for the lane. */
@@ -144,13 +147,15 @@ class LargeFileLane(
     /** One step of the file at [path]: its hash, a page, or its end. */
     @Suppress("ReturnCount") // One exit per reason to do nothing.
     private suspend fun step(path: String): Step {
+        // Before the row is read: lists may be withdrawn between two of its turns.
+        since = queue.listsSince
         // Behind whatever the queue is doing.
-        val at = queue.largeTurn { At(results.get(path), rows.progressOf(path)) } ?: return Step.STOP
+        val at = turn { At(results.get(path), rows.progressOf(path)) } ?: return Step.STOP
         val row = at.row?.takeIf(FileLimits::waits) ?: return Step.PASS
         val place = at.place ?: return Step.PASS
         val version = analyzerVersion() ?: return Step.STOP
         if (place.analyzerVersion != version) {
-            queue.largeTurn { again(path) }
+            turn { again(path) }
             return Step.PASS
         }
         val ended = endOf(row, place)
@@ -166,6 +171,9 @@ class LargeFileLane(
             }
         }
     }
+
+    /** [FileScanQueue.largeTurn] of the step of now. */
+    private suspend fun <T : Any> turn(work: suspend FileScanQueue.LargeTurn.() -> T) = queue.largeTurn(since, work)
 
     private class At(
         val row: FileScanResultEntity?,
@@ -223,7 +231,7 @@ class LargeFileLane(
                 }
 
                 hash.sha256 != null -> {
-                    queue.largeTurn { if (isAt(begun)) hashed(place.path, file, hash) }
+                    turn { if (isAt(begun)) hashed(place.path, file, hash) }
                     Step.PASS
                 }
 
@@ -353,17 +361,17 @@ class LargeFileLane(
         place: LargeFileProgressEntity,
         sure: Boolean,
     ): Step =
-        queue.largeTurn {
-            if (!isAt(place)) return@largeTurn Step.PASS
+        turn {
+            if (!isAt(place)) return@turn Step.PASS
             val start = elapsedMs()
             reread(row)
             val took = elapsedMs() - start
             val now = results.get(row.path)?.takeIf(FileLimits::waits)
             val stored = rows.progressOf(row.path)
-            if (now == null || stored == null) return@largeTurn Step.PASS
+            if (now == null || stored == null) return@turn Step.PASS
             val at = stored.copy(spentMs = stored.spentMs + took.coerceIn(0, LargeFileRules.FILE_BUDGET_MS))
-            if (!rows.setProgress(stored, at)) return@largeTurn Step.PASS
-            if (!sure && now.sha256 == row.sha256) return@largeTurn Step.PASS
+            if (!rows.setProgress(stored, at)) return@turn Step.PASS
+            if (!sure && now.sha256 == row.sha256) return@turn Step.PASS
             if (place.restarts < LargeFileRules.RESTARTS) {
                 val again = at.copy(cursor = if (sure) "" else at.cursor, deaths = 0, restarts = place.restarts + 1)
                 rows.setProgress(at, again)
@@ -395,8 +403,8 @@ class LargeFileLane(
         page: FilePage,
         listAt: Long?,
     ): Step =
-        queue.largeTurn {
-            val row = results.get(place.path)?.takeIf { isAt(place) } ?: return@largeTurn Step.PASS
+        turn {
+            val row = results.get(place.path)?.takeIf { isAt(place) } ?: return@turn Step.PASS
             val next = page.next
             val all = LargeFileRules.joined(row, page.scan, next, place.cursor.isEmpty(), listAt)
             val grown = if (next == null) all.copy(scannedAtMs = clock()) else all
@@ -428,8 +436,8 @@ class LargeFileLane(
         place: LargeFileProgressEntity,
         issue: String,
     ): Step =
-        queue.largeTurn {
-            val now = results.get(row.path)?.takeIf { isAt(place) } ?: return@largeTurn Step.PASS
+        turn {
+            val now = results.get(row.path)?.takeIf { isAt(place) } ?: return@turn Step.PASS
             store(LargeFileRules.ended(now, issue).copy(scannedAtMs = clock()), kept(now), null)
             Step.ON
         } ?: Step.STOP

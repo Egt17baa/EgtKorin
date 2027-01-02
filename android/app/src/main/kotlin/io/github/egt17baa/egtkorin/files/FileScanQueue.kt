@@ -938,15 +938,19 @@ class FileScanQueue(
 
     private enum class Outcome { SKIPPED, UNOPENED, UNCHANGED, WRITTEN, PUT_BACK }
 
-    /** Runs [block] alone on the queue when the module is on with access; [off] otherwise. Idle afterwards. */
+    /**
+     * Runs [block] alone on the queue when the module is on with access; [off] otherwise. Idle afterwards. [readSince]:
+     * the [ListWithdrawals.since] of whoever read, before this, something that [block] writes.
+     */
     private suspend fun <T> serial(
         off: T,
+        readSince: Int? = null,
         block: suspend () -> T,
     ): T =
         withContext(dispatcher) {
             lock.withLock {
                 if (!enabled()) return@withLock off
-                since = withdrawals.since
+                since = readSince ?: withdrawals.since
                 try {
                     block()
                 } finally {
@@ -1767,10 +1771,16 @@ class FileScanQueue(
 
     /**
      * Runs [block] alone on the queue, for [LargeFileLane]: it waits for the pass that runs, and what was offered
-     * meanwhile goes before its next call. Null: the module is off, or without access.
+     * meanwhile goes before its next call. Null: the module is off, or without access. [readSince]: [listsSince] of
+     * before the step read anything; its turns are several, and what it holds from one to another may be older.
      */
-    internal suspend fun <T : Any> largeTurn(block: suspend LargeTurn.() -> T): T? =
-        serial<T?>(null) { alerts.batch { LargeTurn().block() } }
+    internal suspend fun <T : Any> largeTurn(
+        readSince: Int,
+        block: suspend LargeTurn.() -> T,
+    ): T? = serial<T?>(null, readSince) { alerts.batch { LargeTurn().block() } }
+
+    /** [ListWithdrawals.since] of now, for the step of [LargeFileLane] that begins. */
+    internal val listsSince: Int get() = withdrawals.since
 
     /** What [LargeFileLane] does with the queue while it has it. */
     internal inner class LargeTurn {

@@ -13,6 +13,8 @@ import io.github.egt17baa.egtkorin.data.FileScanResultEntity
 import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.LargeFileProgressEntity
+import io.github.egt17baa.egtkorin.lists.ListWithdrawals
+import io.github.egt17baa.egtkorin.lists.without
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CompletableDeferred
@@ -63,6 +65,7 @@ class LargeFileLaneTest {
     private val rows = FakeFileRows(results)
     private val engine = PagedEngine()
     private var listAt: Long? = LIST_AT
+    private val withdrawals = ListWithdrawals()
     private var version = VERSION
     private var now = NOW
     private var elapsed = 0L
@@ -308,6 +311,7 @@ class LargeFileLaneTest {
             roots = { listOf(shared) },
             stamp = ::identityOf,
             mayLook = { true },
+            withdrawals = withdrawals,
         )
     }
 
@@ -1425,6 +1429,75 @@ class LargeFileLaneTest {
         turn()
         assertEquals(FileStatus.COMPLETE, row(g)!!.status)
         assertEquals(LIST_AT, row(g)!!.hashesListAtUnix)
+    }
+
+    /** The lists are withdrawn, and what is stored is forgotten as Room does it; [then] are there instead. */
+    private fun withdrawLists(then: Long?) =
+        withdrawals.withdraw(LIST_AT) { at ->
+            results.rows.value = results.rows.value.mapValues { (_, r) -> r.without(at) }
+            listAt = then
+        }
+
+    /**
+     * Withdrawn while a page is read, with the older lists of now there at once and the row matched with them: the page
+     * was compared with the ones that went, so the file is not compared yet. In the lane, and when the person asks.
+     */
+    @Test
+    fun a_page_read_while_the_lists_are_withdrawn_never_passes_for_compared() {
+        val runs = listOf<suspend (File) -> Unit>({ lane().run() }, { lane().look(it.path, { allows() }) {} })
+        for ((i, run) in runs.withIndex()) {
+            listAt = LIST_AT
+            val f = zip("a$i.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2))
+            engine.during = {
+                if (it.cursor == "1") {
+                    withdrawLists(then = LIST_AT - 9)
+                    queue.rematchStored()
+                    assertEquals("the page before is", LIST_AT - 9, row(f)!!.hashesListAtUnix)
+                }
+            }
+            runBlocking { run(f) }
+            assertEquals(FileStatus.COMPLETE to FileVerdict.NO_MATCH, row(f)!!.status to row(f)!!.verdict)
+            assertNull("$i", row(f)!!.hashesListAtUnix)
+            runBlocking { queue.rematchStored() }
+            assertEquals("compared whole with the list of now", LIST_AT - 9, row(f)!!.hashesListAtUnix)
+        }
+    }
+
+    /** The row is read, the lists go, and the same row is written for something else: an end, or other bytes. */
+    @Test
+    fun a_row_read_before_the_lists_are_withdrawn_is_not_written_with_their_date() {
+        val late =
+            object : FileRows by rows {
+                var armed = false
+
+                /** The row was read just before this, in the same turn. */
+                override suspend fun progressOf(path: String): LargeFileProgressEntity? {
+                    val at = rows.progressOf(path)
+                    if (armed) withdrawLists(then = null).also { armed = false }
+                    return at
+                }
+            }
+        val f = zip("a.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2))
+        // The page ends well, and the lists go once its row was read again to be joined.
+        engine.during = { late.armed = it.cursor == "1" }
+        runBlocking { lane(late).run() }
+        assertEquals(FileStatus.COMPLETE, row(f)!!.status)
+        assertNull(row(f)!!.hashesListAtUnix)
+    }
+
+    /** Between two pages: what the first one compared counts no more, whatever list the second one has. */
+    @Test
+    fun lists_withdrawn_between_two_pages_leave_the_file_not_compared() {
+        val f = zip("a.zip", "" to Said(1..1, next = "1"), "1" to Said(2..2))
+        only(1)
+        turn()
+        withdrawLists(then = LIST_AT - 9)
+        allows = { true }
+        turn()
+        assertEquals(FileStatus.COMPLETE, row(f)!!.status)
+        assertNull(row(f)!!.hashesListAtUnix)
+        runBlocking { queue.rematchStored() }
+        assertEquals("compared whole with the list of now", LIST_AT - 9, row(f)!!.hashesListAtUnix)
     }
 
     /** What the other list says is written in the row, and the file stays at its page. */
