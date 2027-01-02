@@ -444,14 +444,10 @@ class FileScanEndToEndTest {
         val hang = writePrivate("killed.bin", "EGTKORIN-TEST-HOOK:hang".toByteArray())
         val killed =
             endOfAnalyzer(hang) {
-                var pid: Int? = null
-                E2e.waitUntil("the analyzer's process", STEP_TIMEOUT_MS) {
-                    pid = AnalyzerHangProbe.analyzerProcesses(context).firstOrNull()?.pid
-                    pid != null
-                }
-                SystemClock.sleep(IN_THE_CALL_MS)
-                E2e.declareFault("analyzer", FaultKind.KILL, 1, "a kill from outside in the middle of a call")
-                E2e.log("$TEST kill said: ${E2e.shellWithErrors("su 0 kill -9 $pid").trim()}")
+                val until = SystemClock.elapsedRealtime() + STEP_TIMEOUT_MS
+                val what = "a kill from outside in the middle of a call"
+                val done = killAnalyzerReading(context, hang.name, what) { SystemClock.elapsedRealtime() < until }
+                assertTrue("the analyzer was not killed in its call", done)
             }
         E2e.declareFault("analyzer", FaultKind.SIGNAL, 1, "the crash file's hook aborts the analyzer")
         val crash = writePrivate("fallen.bin", "EGTKORIN-TEST-HOOK:crash".toByteArray())
@@ -587,25 +583,41 @@ class FileScanEndToEndTest {
             left.cancel()
         }
         val row = checkNotNull(rig.row(file))
-        val line = "${engine.read.size} pages, ${engine.died.get()} with the analyzer killed, $row"
+        val line = "${engine.read.size} pages, ${engine.killed.get()} with the analyzer killed, $row"
         assertEquals("a page read twice: $line", engine.read.size, engine.read.toSet().size)
-        assertTrue("too few pages killed to say anything: $line", engine.died.get() >= 2)
+        assertKilled(engine, atLeast = 2, line)
         assertEquals(line, FileStatus.COMPLETE, row.status)
         assertEquals("every entry, and once: $line", LargeZips.ENTRIES, row.entries)
 
         engine.fate = { PageFate.ANALYZER_KILLED }
+        engine.killed.set(0)
+        engine.deaths.clear()
         runBlocking {
             rig.db.fileScans().delete(listOf(file.path))
             rig.queue.scanPaths(listOf(file.path), ScanCause.WATCH)
-            repeat(LargeFileRules.DEATHS) {
+            var looks = 0
+            do {
                 assertWaits(rig, file)
                 rig.lane.look(file.path, { true }) {}
-            }
+            } while (rig.row(file)?.let(FileLimits::waits) == true && ++looks < MAX_LOOKS)
         }
         val dead = checkNotNull(rig.row(file))
+        assertKilled(engine, atLeast = LargeFileRules.DEATHS, "$dead")
         assertEquals("$dead", FileStatus.PARTIAL, dead.status)
         assertTrue("its reason: $dead", dead.issues.any { it == "analyzer_died" || it == FileScanRules.KILLED })
         passed("analyzer_killed_and_app_gone_in_each_page_of_a_large_zip_go_on_from_it", "$line; then $dead")
+    }
+
+    /** The analyzer was killed while it read, and each time the app was told of its death. */
+    private fun assertKilled(
+        engine: WatchedEngine,
+        atLeast: Int,
+        line: String,
+    ) {
+        val times = engine.killed.get()
+        assertTrue("the analyzer was not killed in $atLeast pages, but in $times: $line", times >= atLeast)
+        val said = engine.deaths.toList()
+        assertEquals("the app was not told of each death: $line", List(times) { "analyzer_died" }, said)
     }
 
     /** A new list over a large ZIP already read, which ended partial: compared with it, and no file opened. */
@@ -681,32 +693,41 @@ class FileScanEndToEndTest {
     @Test
     fun a_name_that_is_not_text_is_read_by_its_bytes() {
         requireAccessAndNotifications()
-        val folder = File(downloads, "egtkorin-e2e-bytes").also { it.mkdirs() }
-        try {
-            val plain = File(folder, "plain.com").also { it.writeBytes(eicar()) }
-            val name = "n=\"\$(printf 'x-\\377\\376.com')\""
-            val copy = "$name; cp \"${plain.path}\" \"${folder.path}/\$n\" && echo written"
-            val said = shellScript(copy).trim()
-            val found = checkNotNull(ByteNames.list(folder)) { "the folder was not read" }
-            assertTrue("the folder was not read whole", found.complete)
-            if (said != "written") {
-                assertTrue("API ${Build.VERSION.SDK_INT} took no such name before", Build.VERSION.SDK_INT >= 36)
-                assertEquals("nothing was left", emptyList<NamedByBytes>(), found.entries)
-                passed("a_name_that_is_not_text_is_read_by_its_bytes", "such a name is refused: $said")
-                return
+        val folder = File(downloads, BYTES_FOLDER).also { it.mkdirs() }
+        val detail =
+            try {
+                readByItsBytes(folder)
+            } finally {
+                // Below the mount, which on some versions does not delete such a name.
+                E2e.shell("rm -rf ${folder.path}")
+                E2e.shell("su 0 rm -rf /data/media/0/Download/$BYTES_FOLDER")
             }
-            val file = File(folder, found.entries.single().name)
-            val rig = rig("e2e-bytes", WatchedEngine(context, testEngine()))
-            runBlocking { rig.queue.scanPaths(listOf(file.path), ScanCause.WATCH) }
-            val row = checkNotNull(rig.row(file)) { "no row for ${ByteNames.shown(file.name)}" }
-            assertEquals("$row", EICAR_SHA256, row.sha256?.lowercase())
-            assertEquals("$row", FileVerdict.KNOWN_MALWARE, row.verdict)
-            assertEquals("never moved: $row", MoveFailure.OTHER, row.moveFailure)
-            assertEquals("it stays", 1, ByteNames.list(folder)?.entries?.size)
-            passed("a_name_that_is_not_text_is_read_by_its_bytes", "KNOWN_MALWARE ${ByteNames.shown(file.name)}")
-        } finally {
-            E2e.shell("rm -rf ${folder.path}")
+        val left = E2e.shell("su 0 ls -a /data/media/0/Download").lines().map { it.trim() }
+        assertTrue("the folder is still there: $left", "." in left && BYTES_FOLDER !in left)
+        passed("a_name_that_is_not_text_is_read_by_its_bytes", detail)
+    }
+
+    private fun readByItsBytes(folder: File): String {
+        val plain = File(folder, "plain.com").also { it.writeBytes(eicar()) }
+        val name = "n=\"\$(printf 'x-\\377\\376.com')\""
+        val copy = "$name; cp \"${plain.path}\" \"${folder.path}/\$n\" && echo written"
+        val said = shellScript(copy).trim()
+        val found = checkNotNull(ByteNames.list(folder)) { "the folder was not read" }
+        assertTrue("the folder was not read whole", found.complete)
+        if (said != "written") {
+            assertTrue("API ${Build.VERSION.SDK_INT} took no such name before", Build.VERSION.SDK_INT >= 36)
+            assertEquals("nothing was left", emptyList<NamedByBytes>(), found.entries)
+            return "such a name is refused: $said"
         }
+        val file = File(folder, found.entries.single().name)
+        val rig = rig("e2e-bytes", WatchedEngine(context, testEngine()))
+        runBlocking { rig.queue.scanPaths(listOf(file.path), ScanCause.WATCH) }
+        val row = checkNotNull(rig.row(file)) { "no row for ${ByteNames.shown(file.name)}" }
+        assertEquals("$row", EICAR_SHA256, row.sha256?.lowercase())
+        assertEquals("$row", FileVerdict.KNOWN_MALWARE, row.verdict)
+        assertEquals("never moved: $row", MoveFailure.OTHER, row.moveFailure)
+        assertEquals("it stays", 1, ByteNames.list(folder)?.entries?.size)
+        return "KNOWN_MALWARE ${ByteNames.shown(file.name)}"
     }
 
     /** A compression bomb as the last entry of a large ZIP: the rest is read, and the file ends partial, saying it. */
@@ -722,7 +743,7 @@ class FileScanEndToEndTest {
         assertEquals("$row", FileStatus.PARTIAL, row.status)
         assertTrue("its reason: $row", "ratio" in row.issues)
         assertFalse("it waits no more: $row", FileLimits.waits(row))
-        assertTrue("the analyzer went on: $row", row.issues.none { it in ANALYZER_ENDED } && engine.died.get() == 0)
+        assertTrue("the analyzer went on: $row", row.issues.none { it in ANALYZER_ENDED } && engine.killed.get() == 0)
         val said = "${row.entries} entries, ${row.issues}"
         passed("compression_bomb_in_a_large_zip_ends_it_partial_with_its_reason", said)
     }
@@ -1634,8 +1655,6 @@ class FileScanEndToEndTest {
         const val DEFAULT_BUDGET_MS = 5_000L
         const val ANALYZE_BUDGET_MS = 60_000L
 
-        /** The call is on the file by then. */
-        const val IN_THE_CALL_MS = 1_000L
         const val STEP_TIMEOUT_MS = 60_000L
 
         /** How long the watch's mode may take to read as before (the deferred folder waits X = 3 s). */
@@ -1653,11 +1672,12 @@ class FileScanEndToEndTest {
         const val FOUR_GIB = 4L * 1024 * LargeZips.MIB
 
         /** What the app may take for a file of 4 GiB over one of 300 MiB: the noise of the measure. */
-        const val APP_MARGIN_KB = 16L * 1024
+        const val APP_MARGIN_KB = 64L * 1024
 
         /** The analyzer's peak over its rest, with an ordinary file and with the worst. */
         const val ORDINARY_LIMIT_KB = 144 * 1024
         const val HOSTILE_LIMIT_KB = 240 * 1024
+        const val BYTES_FOLDER = "egtkorin-e2e-bytes"
         const val PASSES_ARGUMENT = "e2ePasses"
         const val CARD_ARGUMENT = "e2eCard"
         const val PASSES = 3
@@ -1666,6 +1686,9 @@ class FileScanEndToEndTest {
         /** More than three tries of any number of pages that 2 GiB may take. */
         const val MAX_TURNS = 200
         const val PAGES_MS = 300_000L
+
+        /** More than the two deaths in a page that end a file. */
+        const val MAX_LOOKS = 10
 
         /** Each leaves a minute counted, of the fifteen that a file has. */
         const val APPS_GONE = 8

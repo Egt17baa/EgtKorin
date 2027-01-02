@@ -19,6 +19,7 @@ import kotlinx.coroutines.runBlocking
 import java.io.Closeable
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
@@ -37,8 +38,11 @@ internal class WatchedEngine(
     /** The cursor of each page that was read whole, in order. */
     val read = CopyOnWriteArrayList<String>()
 
-    /** The pages in which the analyzer died while it read them. */
-    val died = AtomicInteger()
+    /** The pages in which the analyzer was killed while it read them. */
+    val killed = AtomicInteger()
+
+    /** What the app was told of those, one each: the analyzer's death, or the test did not do what it says. */
+    val deaths = CopyOnWriteArrayList<String>()
 
     /** The analyzer's highest peak after a page, in KiB. */
     val peakKb = AtomicInteger()
@@ -64,36 +68,48 @@ internal class WatchedEngine(
             gone = true
             awaitCancellation()
         }
-        val killer = if (now == PageFate.ANALYZER_KILLED) thread(name = "kill-analyzer") { killAnalyzer() } else null
+        if (now == PageFate.ANALYZER_KILLED) return killedPage(file, hash, cursor, pageMs, budgetMs)
         val page = real.page(file, hash, cursor, minOf(pageMs, this.pageMs), budgetMs)
-        killer?.join()
-        when (page.scan.analyzerFailure) {
-            null -> {
-                read += cursor
-                analyzerPeakKb(context)?.let { kb -> peakKb.updateAndGet { maxOf(it, kb) } }
-            }
-
-            "analyzer_died" -> {
-                died.incrementAndGet()
-            }
-        }
+        if (page.scan.analyzerFailure == null) wasRead(cursor)
         return page
     }
 
-    @Suppress("TooGenericExceptionCaught") // On a thread of its own: [died] is what the test asks for.
-    private fun killAnalyzer() {
-        try {
-            val pid = awaitAnalyzer(context)
-            SystemClock.sleep(IN_THE_PAGE_MS)
-            E2e.declareFault("analyzer", E2e.FaultKind.KILL, 1, "a kill from outside while it reads a page")
-            E2e.log("large page: kill said: ${E2e.shellWithErrors("su 0 kill -9 $pid").trim()}")
-        } catch (e: Throwable) {
-            E2e.log("large page: the analyzer was not killed: $e")
-        }
+    private fun wasRead(cursor: String) {
+        read += cursor
+        analyzerPeakKb(context)?.let { kb -> peakKb.updateAndGet { maxOf(it, kb) } }
     }
 
-    private companion object {
-        const val IN_THE_PAGE_MS = 300L
+    /** A page as long as the app asks for it, whose analyzer, a new process, is killed while it reads it. */
+    private suspend fun killedPage(
+        file: OpenedFile,
+        hash: FileHash,
+        cursor: String,
+        pageMs: Long,
+        budgetMs: Long,
+    ): FilePage {
+        // Each page has a process of its own: the one of the page before may still be there.
+        val before = AnalyzerHangProbe.analyzerProcesses(context).mapTo(HashSet()) { it.pid }
+        val name = file.displayName
+        val going = AtomicBoolean(true)
+        val done = AtomicBoolean()
+        val killer =
+            thread(name = "kill-analyzer") {
+                val what = "a kill from outside while it reads a page"
+                done.set(killAnalyzerReading(context, name, what, before, going::get))
+            }
+        val page =
+            try {
+                real.page(file, hash, cursor, pageMs, budgetMs)
+            } finally {
+                going.set(false)
+                killer.join()
+            }
+        if (done.get()) {
+            killed.incrementAndGet()
+            deaths += "${page.scan.analyzerFailure}"
+        }
+        if (page.scan.analyzerFailure == null) wasRead(cursor)
+        return page
     }
 }
 
@@ -187,14 +203,41 @@ internal class LargeFileRig(
     }
 }
 
-/** The pid of the analyzer, once there is one. */
-internal fun awaitAnalyzer(context: Context): Int {
-    var pid: Int? = null
-    E2e.waitUntil("the analyzer's process", PROCESS_MS, pollMs = 50) {
-        pid = AnalyzerHangProbe.analyzerProcesses(context).firstOrNull()?.pid
-        pid != null
+/**
+ * Kills the analyzer, which is none of the processes [before], in the middle of its call over the file called [name],
+ * and declares it just before, as [what]. It has that file open only while the call lasts, and it is stopped before it
+ * is looked at for the last time, so the call cannot end meanwhile. False: [going] ended first, and nothing was killed
+ * nor declared.
+ */
+@Suppress("TooGenericExceptionCaught") // It may run on a thread of its own: false is what the test sees.
+internal fun killAnalyzerReading(
+    context: Context,
+    name: String,
+    what: String,
+    before: Set<Int> = emptySet(),
+    going: () -> Boolean,
+): Boolean {
+    fun reads(pid: Int) = E2e.shell("su 0 ls -l /proc/$pid/fd").lineSequence().any { it.trimEnd().endsWith("/$name") }
+    try {
+        while (going()) {
+            val pid =
+                AnalyzerHangProbe.analyzerProcesses(context).map { it.pid }.firstOrNull { it !in before && reads(it) }
+            if (pid == null) {
+                SystemClock.sleep(LOOK_MS)
+                continue
+            }
+            E2e.shell("su 0 kill -STOP $pid")
+            if (going() && reads(pid)) {
+                E2e.declareFault("analyzer", E2e.FaultKind.KILL, 1, what)
+                E2e.log("analyzer $pid: kill said: ${E2e.shellWithErrors("su 0 kill -9 $pid").trim()}")
+                return true
+            }
+            E2e.shell("su 0 kill -CONT $pid")
+        }
+    } catch (e: Throwable) {
+        E2e.log("the analyzer was not killed: $e")
     }
-    return checkNotNull(pid)
+    return false
 }
 
 /** The most memory that the analyzer alive now has had (`VmHWM`), in KiB; null: there is none. */
@@ -237,6 +280,6 @@ internal fun appPeakKb(block: () -> Unit): Long {
 }
 
 private val PEAK = Regex("VmHWM:\\s*(\\d+) kB")
-private const val PROCESS_MS = 60_000L
+private const val LOOK_MS = 20L
 private const val SETTLE_MS = 300L
 private const val SAMPLE_MS = 50L

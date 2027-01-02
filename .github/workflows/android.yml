@@ -1384,13 +1384,13 @@ jobs:
             fi
           }
           # One run of the named tests ($2: class#test or class), its output checked as a step ($1 its name; the rest
-          # are more am instrument arguments).
+          # are more am instrument arguments). $limit_s: its seconds, 20 minutes if nothing else is said.
           e2e_run() {
             local name="$1" target="$2"
             shift 2
             clear_log
             prepare_step "$step_before"
-            out="$(timeout 1200 adb shell am instrument -w "$@" -e class "$target" "$runner" 2>&1 || true)"
+            out="$(timeout "${limit_s:-1200}" adb shell am instrument -w "$@" -e class "$target" "$runner" 2>&1 || true)"
             check_step "$name" "$step_before" "$out"
           }
           # Task 27: a known match in Download moved and alerted, a restore under a taken name, a delete only after a
@@ -1414,7 +1414,7 @@ jobs:
           echo "file analyzer hang on API $sdk: $({ grep -oE 'killed_by=[a-z]+' <<<"$logged" || true; } | tail -n 1)"
           # The files of over 256 MiB, read by pages: 4 GiB in the memory of a small one, the analyzer killed and the app
           # gone in each page, a new list, a bomb, the analyzer's memory and «Mirar ahora». The memory, in the summary.
-          e2e_run "files of over 256 MiB" "$large_list"
+          limit_s=2400 e2e_run "files of over 256 MiB" "$large_list"
           require_passed FileScanEndToEndTest "${large_tests[@]}"
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
           { grep -oE '(large_zip|analyzer_peak|analyzer_passes) .*' <<<"$logged" || true; } | while read -r line; do

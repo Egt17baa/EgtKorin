@@ -7,7 +7,6 @@ import io.github.egt17baa.egtkorin.data.EntryHashes
 import io.github.egt17baa.egtkorin.data.FileLimits
 import io.github.egt17baa.egtkorin.data.FileScanDao
 import io.github.egt17baa.egtkorin.data.FileScanResultEntity
-import io.github.egt17baa.egtkorin.data.FileStatus
 import io.github.egt17baa.egtkorin.data.FileVerdict
 import io.github.egt17baa.egtkorin.data.LargeFileProgressEntity
 import io.github.egt17baa.egtkorin.safeLog
@@ -156,7 +155,7 @@ class LargeFileLane(
         }
         val ended = endOf(row, place)
         if (ended != null) return end(row, place, ended)
-        if (row.sha256 == null && (busied || rests(place))) return Step.PASS
+        if (row.sha256 == null && hashWaits(place)) return Step.PASS
         val file = openOrNull(path) ?: return Step.PASS
         busied = true
         return file.use {
@@ -173,9 +172,17 @@ class LargeFileLane(
         val place: LargeFileProgressEntity?,
     )
 
-    /** Its hash was cut too many times in a row: one try a day, unless the person asks for it. */
-    private fun rests(place: LargeFileProgressEntity): Boolean =
-        !wanted && place.cuts >= LargeFileRules.HASH_CUTS && clock() - place.cutAtMs in 0 until LargeFileRules.DAY_MS
+    /** Not now: it is not the run's first step, or it was cut too many times in a row, and then it is once a day. */
+    private fun hashWaits(place: LargeFileProgressEntity): Boolean {
+        val often = place.cuts >= LargeFileRules.HASH_CUTS && clock() - place.cutAtMs in 0 until LargeFileRules.DAY_MS
+        return busied || (often && !wanted)
+    }
+
+    /** [place] once its hash was left before its end, which counts if it was not the person who asked. */
+    private fun cut(place: LargeFileProgressEntity): LargeFileProgressEntity {
+        if (wanted) return place
+        return place.copy(cuts = place.cuts + 1, cutAtMs = clock())
+    }
 
     /** Why nothing more of the file at [place] is to be read; null: it goes on. */
     private fun endOf(
@@ -193,7 +200,7 @@ class LargeFileLane(
      * The hash of a file of over 4 GiB (10 minutes at most, as a whole run, so it is the first thing in one): each
      * start is counted first, in case nobody is left to say how it ended. Then the queue goes on with it as with any
      * other file. Left before its end ([whileAllowed]), that start does not count, unless it had a whole run for
-     * itself: it is one more of its cuts ([rests]), if it was not the person who asked.
+     * itself: it is one more of its cuts ([cut]).
      */
     @Suppress("ReturnCount") // One exit per way it does not reach its end.
     private suspend fun hash(
@@ -206,8 +213,7 @@ class LargeFileLane(
         val start = elapsedMs()
 
         suspend fun left() {
-            val cut = if (wanted) place else place.copy(cuts = place.cuts + 1, cutAtMs = clock())
-            if (elapsedMs() - start < RUN_MS) rows.setProgress(begun, cut)
+            if (elapsedMs() - start < RUN_MS) rows.setProgress(begun, cut(place))
         }
         val hash = whileAllowed(::left) { engine.hashLarge(file) } ?: return Step.STOP
         return withContext(NonCancellable) {
