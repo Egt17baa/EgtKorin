@@ -738,23 +738,30 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   persona, llama a `prepare` sin mirar. Una VPN que aún está conectando no tiene red y no se ve, y al encender el móvil
   las dos empiezan a la vez: por eso manda lo último que eligió la persona (`VpnTurn`). Cuando el filtro cede el sitio a
   otra VPN queda anotado (`GaveWayStore`, un sí o no en su propio archivo); con esa nota, al encender el móvil se mira
-  pero no se pregunta ni se arranca, ni lo hacen las revisiones de los 10 minutos siguientes. Abrir la app, actualizarla
-  y las revisiones posteriores lo arrancan si no ven otra VPN. La nota se borra cuando el filtro funciona o la persona
-  lo apaga; si no se puede leer, cuenta como puesta. Límites aceptados: sin nota, si otra VPN se inicia sola a la vez,
-  una de las dos gana; abrir la app, o una revisión, en los segundos en que la otra conecta puede cortarla; con la nota y
-  los módulos de archivos y de apps apagados, ese encendido queda sin filtro hasta abrir la app (un aviso lo dice). Y
-  Android no dice de quién es una VPN, así que la de un perfil de trabajo también cuenta como de otra app: con ella
-  conectada el filtro no vuelve solo, la portada y el aviso lo dicen, y el interruptor lo arranca. Unos ajustes
+  pero no se pregunta ni se arranca, ni lo hacen las revisiones de los 10 minutos siguientes. Esos 10 minutos cuentan
+  desde la más tardía de dos horas de ese encendido, guardadas en el registro de arranques (`BootLog`): la primera vez que
+  algo nuestro intentó arrancar y el aviso de arranque de Android. Cada una se escribe una sola vez, antes de leer los
+  ajustes: ni un desbloqueo tardío ni un proceso nuevo empiezan la cuenta otra vez, y sin registro la revisión no
+  pregunta. Abrir la app, actualizarla y las revisiones posteriores lo arrancan si no ven otra VPN. La nota se borra
+  cuando el filtro funciona o la persona lo apaga; si no se puede leer, cuenta como puesta. Límites aceptados: sin
+  nota, si otra VPN se inicia sola a la vez, una de las dos gana; abrir la app, o una revisión, en los segundos en que
+  la otra conecta puede cortarla; con la nota y los módulos de archivos y de apps apagados, ese encendido queda sin
+  filtro hasta abrir la app (un aviso lo dice). Y Android no dice de quién es una VPN, así que la de un perfil de
+  trabajo también cuenta como de otra app: con ella conectada el filtro no vuelve solo, la portada y el aviso lo
+  dicen, y el interruptor lo arranca.
+  Unos ajustes
   que no se pueden leer no cuentan como «apagado» (`SettingsRepository.stored`). Tras el arranque del móvil, si la orden
   no acaba en 5 s o falla se pide otra vez, con 3 s más (los avisos de Android dan 10 s como poco). Si Android rechaza el
   servicio, falta el permiso de VPN, hay otra VPN o las dos veces quedan sin respuesta, una
   notificación lo dice; se va sola cuando el filtro funciona o se apaga. En este último caso no se sabe si el interruptor
   estaba encendido, y por eso tiene título y texto propios («Comprueba la protección»). Con otra VPN conectada, el
-  escudo de la portada no aconseja apagar y encender el interruptor sin decir que eso puede cortarla. Con los módulos de archivos y de apps apagados no hay revisión de 15 minutos: el siguiente intento es
-  al abrir la app. En la portada, «Protección
-  desactivada» es solo para el interruptor apagado: encendido y sin filtro dice «La protección no está funcionando»
-  (se puede ver un instante al abrir la app o al encender, hasta «Activando la protección…»). Con «VPN siempre activa» Android arranca el servicio (acción `android.net.VpnService`) y este marca el
-  filtro como activo. `onRevoke` (otra VPN o el usuario) ⇒ `Off` y `filterEnabled = false`, y la instancia no
+  escudo de la portada no aconseja apagar y encender el interruptor sin decir que eso puede cortarla. La notificación se
+  quita también al abrir la app si no hay nada que arrancar. Con los módulos de archivos y de apps apagados no hay
+  revisión de 15 minutos: el siguiente intento es al abrir la app. En la portada, «Protección desactivada» es solo
+  para el interruptor apagado: encendido y sin filtro dice «La protección no está funcionando» (se puede ver un
+  instante al abrir la app o al encender, hasta «Activando la protección…»). Con «VPN siempre activa» Android arranca
+  el servicio (acción `android.net.VpnService`) y este marca el filtro como activo.
+  `onRevoke` (otra VPN o el usuario) ⇒ `Off` y `filterEnabled = false`, y la instancia no
   se vuelve a arrancar aunque la escritura de los ajustes aún no haya terminado (`FilterTeardown`). `onRevoke`
   pone esa escritura (`FilterCommands.disableByRevoke`) en la cola de órdenes de la app, la misma que usa el
   «encender» del sistema: un arranque **del sistema** («VPN siempre activa») que llega después de la revocación,
@@ -762,6 +769,16 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   (`FilterTeardown.systemStarting`), esta se relanza como tras cualquier otro arranque tardío; un «apagar» del
   usuario posterior sigue ganando (spec 5b §6 M10). La prueba con hilos de verdad (`RestartRaceTest`, 1 000 vueltas)
   cubre la carrera entre instancias y la de un arranque contra la parada.
+- **Si arranca solo** (`BootLog`, en su propio DataStore): de cada encendido (`BOOT_COUNT`) se guarda qué llegó primero
+  (el aviso de arranque, el sistema, abrir la app u otra cosa), a qué hora, a qué hora llegó el aviso, los dos
+  interruptores de entonces y si el arranque falló; y de todos ellos, si el filtro ha arrancado solo alguna vez y si se
+  tocó «Entendido». Sin `BOOT_COUNT` no se guarda ni se dice nada. Con eso la portada enseña, bajo el escudo, una tarjeta
+  como mucho (`BootCard`): que el filtro todavía no se ha visto arrancar solo (se va con «Entendido» o con un buen
+  arranque; una actualización no cuenta), o que en este encendido el filtro, o la vigilancia de archivos si él está
+  apagado, no arrancó hasta abrir la app. Esto último se dice 10 minutos después de abrirla, solo si la app ya había
+  funcionado en un encendido anterior y el aviso de arranque no ha llegado (si llega tarde, se retira), y «Entendido» no
+  lo calla. Ninguna dice por qué: no se puede saber. El botón abre la página de la app en los ajustes de Android, y no
+  los de VPN, donde «Desconectar» apaga el filtro.
 - Permisos que añade: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `POST_NOTIFICATIONS` y
   `RECEIVE_BOOT_COMPLETED`; el servicio exige `BIND_VPN_SERVICE` (solo el sistema puede enlazarlo).
   `ManifestTest` falla si aparece cualquier otro permiso.

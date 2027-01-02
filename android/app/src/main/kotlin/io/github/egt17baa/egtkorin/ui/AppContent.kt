@@ -206,7 +206,8 @@ private fun HomeRoute(
     browse: (Intent) -> Unit,
     analyzeFile: () -> Unit,
 ) {
-    val packageName = LocalContext.current.packageName
+    val context = LocalContext.current
+    val packageName = context.packageName
     val state by vm.state.collectAsStateWithLifecycle()
     val notice by protection.notice.collectAsStateWithLifecycle()
     val missing by protection.notificationsMissing.collectAsStateWithLifecycle()
@@ -223,6 +224,8 @@ private fun HomeRoute(
             onOpen = { navigate(Screen(it)) },
             onNotificationSettings = openNotificationSettings,
             onNetworkSettings = { launch(Intent(Settings.ACTION_WIRELESS_SETTINGS)) },
+            onAppSettings = { launch(AppIntents.ownSettings(context)) },
+            onBootUnderstood = vm::bootUnderstood,
             files =
                 FilesTabActions(
                     onRealtime = vm::setRealtimeWatch,

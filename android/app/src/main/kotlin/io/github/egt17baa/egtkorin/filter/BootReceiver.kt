@@ -32,7 +32,11 @@ class BootReceiver : BroadcastReceiver() {
             try {
                 val started = intent.action == Intent.ACTION_BOOT_COMPLETED
                 val cause = if (started) ResumeCause.BOOT else ResumeCause.UPDATE
-                app.graph.filter.resumeAfterBoot(cause) { sayNotRunning(app, it) }
+                app.graph.filter.resumeAfterBoot(cause) { outcome ->
+                    // What runs later in this boot was not by itself.
+                    if (!outcome.wentWell) app.graph.filter.launch { app.graph.bootLog.filterFailed() }
+                    sayNotRunning(app, outcome)
+                }
             } catch (e: RuntimeException) {
                 safeLog("filter restart after boot not started", e)
                 null

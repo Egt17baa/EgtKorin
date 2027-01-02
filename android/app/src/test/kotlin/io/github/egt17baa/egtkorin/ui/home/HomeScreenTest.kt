@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -37,6 +38,11 @@ import androidx.test.core.app.ApplicationProvider
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.RootSignal
 import io.github.egt17baa.egtkorin.apps.ScanProgress
+import io.github.egt17baa.egtkorin.files.ClockNow
+import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.filter.BootEntry
+import io.github.egt17baa.egtkorin.filter.BootRecord
+import io.github.egt17baa.egtkorin.filter.BootSeen
 import io.github.egt17baa.egtkorin.filter.DefaultNetwork
 import io.github.egt17baa.egtkorin.filter.EngineConfig
 import io.github.egt17baa.egtkorin.filter.FilterInputs
@@ -49,15 +55,20 @@ import io.github.egt17baa.egtkorin.lists.ListWhole
 import io.github.egt17baa.egtkorin.lists.StalkerwareList
 import io.github.egt17baa.egtkorin.settings.FilterCategory
 import io.github.egt17baa.egtkorin.settings.Settings
+import io.github.egt17baa.egtkorin.ui.LARGEST_LETTER
 import io.github.egt17baa.egtkorin.ui.Route
+import io.github.egt17baa.egtkorin.ui.SMALL_PHONE
 import io.github.egt17baa.egtkorin.ui.apps.AppsModuleState
 import io.github.egt17baa.egtkorin.ui.apps.LIST_AT
 import io.github.egt17baa.egtkorin.ui.apps.PROTECTING
 import io.github.egt17baa.egtkorin.ui.apps.ScanAction
 import io.github.egt17baa.egtkorin.ui.apps.ScanPanelActions
 import io.github.egt17baa.egtkorin.ui.apps.SpyStamp
+import io.github.egt17baa.egtkorin.ui.assertReadNext
 import io.github.egt17baa.egtkorin.ui.assertSaid
+import io.github.egt17baa.egtkorin.ui.assertWhole
 import io.github.egt17baa.egtkorin.ui.files.FILES_PROTECTING
+import io.github.egt17baa.egtkorin.ui.files.FilesModuleState
 import io.github.egt17baa.egtkorin.ui.textsInOrder
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
 import org.junit.Assert.assertEquals
@@ -68,6 +79,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
@@ -1020,6 +1032,102 @@ class HomeScreenTest {
             ).assertExists()
         rule.onNodeWithText(str(R.string.shield_off)).assertDoesNotExist()
         rule.onNodeWithText(str(R.string.shield_detail_off)).assertDoesNotExist()
+    }
+
+    private fun started(
+        first: BootEntry,
+        minutes: Long,
+        filterOn: Boolean = true,
+    ): BootSeen {
+        val record =
+            BootRecord(
+                boot = 2,
+                first = first,
+                filterOn = filterOn,
+                filesOn = true,
+                seenBefore = true,
+                understood = minutes > 0,
+            )
+        return BootSeen(record, ClockNow(0, minutes * 60_000, 2))
+    }
+
+    /** One of the three at most, under the shield, short, with its buttons in sight. */
+    @Test
+    fun the_card_about_starting_by_itself_says_what_was_seen() {
+        val active = FilterState.Active(emptySet())
+        var shown by mutableStateOf(state(active).copy(boot = started(BootEntry.APP, 0)))
+        val tapped = mutableListOf<String>()
+        val actions =
+            HomeActions(
+                onAppSettings = { tapped += "settings" },
+                onBootUnderstood = { tapped += "understood" },
+            )
+        rule.setContent { AuroraTheme { HomeScreen(shown, actions = actions) } }
+        val texts =
+            listOf(
+                R.string.boot_card_unseen_short,
+                R.string.boot_card_filter_failed_short,
+                R.string.boot_card_watch_failed_short,
+            )
+
+        fun says(text: Int?) =
+            texts.forEach {
+                val found = rule.onAllNodesWithText(str(it)).fetchSemanticsNodes().size
+                assertEquals(str(it), if (it == text) 1 else 0, found)
+            }
+        says(R.string.boot_card_unseen_short)
+        rule
+            .onNodeWithText("Abrir en los ajustes de Android")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        rule
+            .onNodeWithText("Entendido")
+            .performScrollTo()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(listOf("settings", "understood"), tapped)
+
+        shown = state(active).copy(boot = started(BootEntry.APP, 10))
+        says(R.string.boot_card_filter_failed_short)
+        rule.onNodeWithText("Abrir en los ajustes de Android").assertExists()
+        rule.onNodeWithText("Entendido").assertDoesNotExist()
+
+        val watching = FilesModuleState(enabled = true, watch = WatchMode.PARTIAL)
+        shown = state(FilterState.Off).copy(boot = started(BootEntry.APP, 10, filterOn = false), files = watching)
+        says(R.string.boot_card_watch_failed_short)
+        rule.onNodeWithText("Entendido").assertDoesNotExist()
+
+        shown = state(active).copy(boot = null)
+        says(null)
+        rule.onNodeWithText("Abrir en los ajustes de Android").assertDoesNotExist()
+        shown = state(active).copy(boot = started(BootEntry.APP, 0), privateDnsServerSet = true)
+        says(null)
+    }
+
+    /** Folded or whole, it is right under the shield, and its buttons are reached. */
+    @Test
+    @Config(qualifiers = "es-$SMALL_PHONE", fontScale = LARGEST_LETTER)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun with_the_largest_letter_the_card_about_starting_by_itself_is_whole() {
+        val shown = state(FilterState.Active(emptySet())).copy(boot = started(BootEntry.APP, 0))
+        rule.setContent { AuroraTheme { HomeScreen(shown) } }
+        val short = str(R.string.boot_card_unseen_short)
+        val full = str(R.string.boot_card_unseen_full)
+
+        fun assertAll(
+            text: String,
+            toggle: String,
+        ) {
+            rule.assertReadNext(text, toggle, "Abrir en los ajustes de Android", "Entendido")
+            listOf(text, toggle, "Abrir en los ajustes de Android", "Entendido").forEach { rule.assertWhole(it) }
+            rule.onNodeWithText("Entendido").assertIsDisplayed()
+        }
+        assertAll(short, "Más detalles")
+        val texts = rule.textsInOrder()
+        assertTrue("$texts", texts.indexOf(short) < texts.indexOfFirst { "Comprobar enlace" in it })
+        rule.onNodeWithText("Más detalles").performScrollTo().performClick()
+        assertAll(full, "Menos detalles")
     }
 
     /** Off and on again would cut the other VPN off: it is said, and not advised. Not known: as always. */

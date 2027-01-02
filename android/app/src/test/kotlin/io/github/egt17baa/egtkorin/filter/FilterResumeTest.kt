@@ -2,15 +2,23 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.filter
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import io.github.egt17baa.egtkorin.files.ClockNow
 import io.github.egt17baa.egtkorin.settings.Settings
 import io.github.egt17baa.egtkorin.settings.SettingsRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
@@ -29,8 +37,30 @@ class FilterResumeTest {
     private val settings = FakeSettings()
     private var otherVpn: Boolean? = false
     private val gaveWay = FakeGaveWay()
-    private var sinceStartMs = 60_000L
-    private val turn = VpnTurn({ otherVpn }, gaveWay) { sinceStartMs }
+    private var now = ClockNow(0, 60_000, 1)
+    private val bootStore = MemoryStore()
+    private val turn = turn()
+
+    /** As each process makes it: all that one knows of the ones before is in [bootStore]. */
+    private fun turn(other: () -> Boolean? = { otherVpn }): VpnTurn {
+        val switches = suspend { settings.stored.first().let { it.filterEnabled to it.filesEnabled } }
+        return VpnTurn(other, gaveWay, BootLog(bootStore, { now }, switches))
+    }
+
+    private fun later(minutes: Int) {
+        now = now.copy(elapsedMs = now.elapsedMs + minutes * MINUTE_MS)
+    }
+
+    /** A new process, that reads the settings of [repository]. */
+    private fun fresh(repository: SettingsRepository = settings) =
+        FilterResume(
+            repository,
+            status,
+            turn(),
+            consent = { ++consentAsked > 0 },
+            start = { ++starts > 0 },
+        )
+
     private var consent = true
     private var consentAsked = 0
     private var accepted = true
@@ -137,36 +167,99 @@ class FilterResumeTest {
         runTest {
             val left = Job()
             val late =
-                VpnTurn({
+                turn {
                     left.cancel()
                     false
-                }, gaveWay) { sinceStartMs }
+                }
             val resume = FilterResume(settings, status, late, { ++consentAsked > 0 }, { ++starts > 0 })
             launch(left) { resume.run(ResumeCause.APP) }.join()
             assertEquals(0, consentAsked)
             assertEquals(0, starts)
         }
 
-    /** The other VPN may be connecting at that moment, and then it is not seen. */
+    private suspend fun assertWaits(
+        why: String,
+        resume: FilterResume = fresh(),
+        cause: ResumeCause = ResumeCause.CHECK,
+    ) {
+        assertEquals(why, ResumeOutcome.GAVE_WAY, resume.run(cause))
+        assertEquals("$why: the consent is not even asked", 0, consentAsked)
+    }
+
+    /** Turned on at night and unlocked in the morning: the other VPN may be connecting now, and then it is not seen. */
     @Test
-    fun `a phone that starts after the filter gave way waits, and its checks with it`() =
+    fun `a check that comes first, long after the phone started, waits ten minutes, in whatever process`() =
         runTest {
-            otherVpn = true
-            assertEquals(ResumeOutcome.OTHER_VPN, resume.run(ResumeCause.CHECK))
-            otherVpn = false
+            gaveWay.stored = true
+            later(8 * 60)
+            assertWaits("the first of this boot")
+            later(9)
+            assertWaits("the count goes on in a new process")
+            later(2)
+            assertEquals(ResumeOutcome.STARTED, fresh().run(ResumeCause.CHECK))
+        }
 
-            // Whoever comes first: the check may run before Android tells the app that the phone started.
-            sinceStartMs = 30_000
-            assertEquals(ResumeOutcome.GAVE_WAY, resume.run(ResumeCause.CHECK))
-            sinceStartMs = 15 * MINUTE_MS
-            assertEquals(ResumeOutcome.GAVE_WAY, resume.run(ResumeCause.BOOT))
-            sinceStartMs += 2 * MINUTE_MS
-            assertEquals(ResumeOutcome.GAVE_WAY, resume.run(ResumeCause.CHECK))
-            assertEquals("the consent is not even asked", 0, consentAsked)
-            assertEquals(0, starts)
+    /** The other VPN starts with the same word from Android. */
+    @Test
+    fun `the ten minutes count from Android's word, once, if it comes later`() =
+        runTest {
+            gaveWay.stored = true
+            assertWaits("the first check")
+            later(9)
+            assertWaits("the phone has started", cause = ResumeCause.BOOT)
+            later(2)
+            assertWaits("two minutes after the word")
+            assertWaits("told again", cause = ResumeCause.BOOT)
+            later(9)
+            assertEquals(ResumeOutcome.STARTED, fresh().run(ResumeCause.CHECK))
+        }
 
-            sinceStartMs += 9 * MINUTE_MS
-            assertEquals(ResumeOutcome.STARTED, resume.run(ResumeCause.CHECK))
+    /** The settings are not read in time: neither try gets to look for another VPN. */
+    @Test
+    fun `a check waits though both tries of the boot were left`() =
+        runTest {
+            gaveWay.stored = true
+            val slow =
+                object : SettingsRepository by settings {
+                    override val stored = flow<Settings> { awaitCancellation() }
+                }
+            later(60)
+            val queue = SerialCommands(backgroundScope)
+            val switches = suspend { slow.stored.first().let { it.filterEnabled to it.filesEnabled } }
+            val turn = VpnTurn({ otherVpn }, gaveWay, BootLog(bootStore, { now }, switches))
+            val resume = FilterResume(slow, status, turn, { ++consentAsked > 0 }, { ++starts > 0 })
+            val said = mutableListOf<ResumeOutcome>()
+            resumeTwice({ limitMs, answer -> queue.submit(limitMs) { answer(resume.run(ResumeCause.BOOT)) } }) {
+                said += it
+            }.join()
+            assertEquals(listOf(ResumeOutcome.UNKNOWN), said)
+            later(2)
+            assertWaits("two minutes later")
+        }
+
+    @Test
+    fun `a new boot counts from its own start`() =
+        runTest {
+            gaveWay.stored = true
+            assertWaits("the first")
+            now = ClockNow(0, 11 * MINUTE_MS, 2)
+            assertWaits("the next one")
+            now = ClockNow(0, 60 * MINUTE_MS, 3)
+            bootStore.writes = false
+            assertWaits("this one could not be written")
+            now = ClockNow(0, 12 * MINUTE_MS, -1)
+            assertWaits("no count of boots")
+        }
+
+    @Test
+    fun `a record that cannot be read holds the checks, not the app open`() =
+        runTest {
+            gaveWay.stored = true
+            assertWaits("the first")
+            later(20)
+            bootStore.reads = false
+            assertWaits("unreadable")
+            assertEquals(ResumeOutcome.STARTED, fresh().run(ResumeCause.APP))
         }
 
     @Test
@@ -182,6 +275,7 @@ class FilterResumeTest {
     @Test
     fun `a phone that starts with nothing to give way to is as always`() =
         runTest {
+            assertEquals("a check first", ResumeOutcome.STARTED, resume.run(ResumeCause.CHECK))
             assertEquals(ResumeOutcome.STARTED, resume.run(ResumeCause.BOOT))
             assertEquals(ResumeOutcome.STARTED, resume.run(ResumeCause.CHECK))
         }
@@ -268,6 +362,19 @@ class FilterResumeTest {
         override suspend fun write(gaveWay: Boolean) {
             if (!writes) throw IOException("no space")
             stored = gaveWay
+        }
+    }
+
+    /** What a DataStore holds, with no file. */
+    private class MemoryStore : DataStore<Preferences> {
+        private val state = MutableStateFlow(emptyPreferences())
+        var reads = true
+        var writes = true
+        override val data = state.onStart { if (!reads) throw IOException("unreadable") }
+
+        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+            if (!reads || !writes) throw IOException("no store")
+            return transform(state.value).also { state.value = it }
         }
     }
 

@@ -291,6 +291,8 @@ class AppIntentsTest {
         for (step in builders) {
             assertEquals(step, mapOf(NOTICEABLE_STEP to 1), count(Regex("""\bAppIntents\s*(\.|::)\s*$step\b""")))
         }
+        // This app's own page, from the home's card: no other app can be named there.
+        assertEquals(mapOf(APP_CONTENT to 1), count(Regex("""\bAppIntents\s*(\.|::)\s*ownSettings\b""")))
         val removers = Regex("""\b(PackageInstaller|deletePackage|ACTION_UNINSTALL_PACKAGE|uninstallFromAlert)\b""")
         assertEquals(emptyMap<String, Int>(), count(removers))
         val manifest = File("src/main/AndroidManifest.xml").readText()
@@ -301,6 +303,7 @@ class AppIntentsTest {
         val TAG_A = "a".repeat(32)
         val TAG_B = "0b".repeat(16)
         const val APP_INTENTS = "io/github/egt17baa/egtkorin/apps/AppIntents.kt"
+        const val APP_CONTENT = "io/github/egt17baa/egtkorin/ui/AppContent.kt"
         const val NOTICEABLE_STEP = "io/github/egt17baa/egtkorin/ui/apps/NoticeableStep.kt"
     }
 }

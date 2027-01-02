@@ -829,7 +829,9 @@ POLICY_TERMS = (
     ("Las listas descargadas",
      "Hasta que otras las sustituyan"),
     ("Datos de funcionamiento",
-     "Se van sustituyendo por los nuevos; los avisos sobre archivos, hasta que los veas o los cierres"),
+     "Se van sustituyendo por los nuevos; los avisos sobre archivos, hasta que los veas o los cierres; si había "
+     "otra VPN, hasta que el filtro funcione o lo apagues; si ha arrancado solo alguna vez y si tocaste "
+     "«Entendido», hasta que borres los datos de EgtKorin o lo desinstales"),
     ("Your settings",
      "Until you change them"),
     ("Block log",
@@ -856,7 +858,9 @@ POLICY_TERMS = (
     ("The downloaded lists",
      "Until others replace them"),
     ("Operating data",
-     "Replaced by the new ones as they come; notices about files, until you see or close them"),
+     "Replaced by the new ones as they come; notices about files, until you see or close them; whether there was "
+     "another VPN, until the filter runs or you turn it off; whether it has ever started by itself and whether you "
+     "tapped “Got it”, until you clear EgtKorin's data or uninstall it"),
 )
 # The rows of its table of permissions.
 POLICY_PERMISSIONS = (

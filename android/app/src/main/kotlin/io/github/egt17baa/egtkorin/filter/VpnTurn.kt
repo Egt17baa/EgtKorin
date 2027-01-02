@@ -6,50 +6,49 @@ import io.github.egt17baa.egtkorin.safeLog
 import java.io.IOException
 
 /** Who asks for the filter back. */
-enum class ResumeCause {
+enum class ResumeCause(
+    /** What it is for [BootLog]. */
+    val entry: BootEntry,
+) {
     /** The phone has just started. */
-    BOOT,
+    BOOT(BootEntry.BROADCAST),
 
     /** The app was updated. */
-    UPDATE,
+    UPDATE(BootEntry.OTHER),
 
     /** The app is open. */
-    APP,
+    APP(BootEntry.APP),
 
     /** A 15-minute check. */
-    CHECK,
+    CHECK(BootEntry.OTHER),
 }
 
 /**
  * Whether the filter may ask Android for the VPN's place without taking it from another app. One that is connected is
  * seen ([otherVpn]); one that is still connecting is not, and when the phone starts both start at the same time. So
  * what the person chose last stands: if the filter gave way to another VPN ([gaveWay]), it asks for nothing when the
- * phone starts, nor do its checks for [WAIT_MS] more; the app open, and the checks after that, do as always. One for
- * the process. [sinceStartMs]: the time since the phone started.
+ * phone starts, nor do its checks until [BootLog.settled]; the app open, and the checks after that, do as always.
  */
 internal class VpnTurn(
     private val otherVpn: () -> Boolean?,
     private val gaveWay: GaveWayStore,
-    private val sinceStartMs: () -> Long,
+    private val log: BootLog,
 ) {
-    /** From the phone's start, since a check may come before [ResumeCause.BOOT]; then from that one. */
-    @Volatile
-    private var checksWaitUntilMs = WAIT_MS
+    /** The first thing of each try. */
+    suspend fun entered(cause: ResumeCause) = log.entered(cause.entry)
 
     /** Why the filter must not ask for the place now; null: it may. */
-    suspend fun refusal(cause: ResumeCause): ResumeOutcome? {
-        if (cause == ResumeCause.BOOT) checksWaitUntilMs = sinceStartMs() + WAIT_MS
-        return when (otherVpn()) {
+    suspend fun refusal(cause: ResumeCause): ResumeOutcome? =
+        when (otherVpn()) {
             null -> ResumeOutcome.UNKNOWN
             true -> ResumeOutcome.OTHER_VPN.also { write(true) }
             false -> if (starting(cause)) afterGivingWay() else null
         }
-    }
 
-    private fun starting(cause: ResumeCause): Boolean =
+    private suspend fun starting(cause: ResumeCause): Boolean =
         when (cause) {
             ResumeCause.BOOT -> true
-            ResumeCause.CHECK -> sinceStartMs() < checksWaitUntilMs
+            ResumeCause.CHECK -> !log.settled()
             ResumeCause.UPDATE, ResumeCause.APP -> false
         }
 
@@ -69,9 +68,5 @@ internal class VpnTurn(
         } catch (e: IOException) {
             safeLog("the other VPN's mark is not written", e)
         }
-    }
-
-    private companion object {
-        const val WAIT_MS = 10 * 60_000L
     }
 }

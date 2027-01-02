@@ -107,6 +107,10 @@ class EgtKorinVpnService :
         enterForeground()
         val fromSystem = intent?.action == VpnService.SERVICE_INTERFACE // «VPN siempre activa» started us
         if (fromSystem) end.systemStarting() // before its write is queued: it outlasts an earlier revoke (M10)
+        // Its own command, before the one below: whatever becomes of it, the "on" is not left out.
+        contained("boot entry") {
+            graph.filter.launch { graph.bootLog.entered(if (fromSystem) BootEntry.SYSTEM else BootEntry.OTHER) }
+        }
         // The system's "on" is written when its request arrives, in order with the user's own requests, so
         // an off the user asks for afterwards always wins (final review I1).
         val enable = if (fromSystem) contained("enable") { graph.filter.launch { it.enableBySystem() } } else null

@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import io.github.egt17baa.egtkorin.core.KorinException
 import io.github.egt17baa.egtkorin.core.KorinNative
 import io.github.egt17baa.egtkorin.core.NativeLoader
+import io.github.egt17baa.egtkorin.filter.BootSeen
 import io.github.egt17baa.egtkorin.filter.FilterControls
 import io.github.egt17baa.egtkorin.safeLog
 import io.github.egt17baa.egtkorin.settings.FilterCategory
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
@@ -63,6 +65,10 @@ class HomeSources(
     val privateDnsServerSet: () -> Boolean = { false },
     /** [io.github.egt17baa.egtkorin.filter.OtherVpn.connected]. */
     val otherVpn: () -> Boolean? = { false },
+    /** What is known of how the protection started, as it changes and every minute. */
+    val boot: Flow<BootSeen> = emptyFlow(),
+    /** [io.github.egt17baa.egtkorin.filter.BootLog.understood]. */
+    val bootUnderstood: suspend () -> Unit = {},
     /** Writes `Settings.filterNoticeAccepted`. */
     val acceptFilterNotice: suspend () -> Unit = {},
     /**
@@ -148,6 +154,14 @@ class HomeViewModel(
             filesModule(sources.files.sources, refreshes, log)
                 .collect { f -> mutableState.update { it.copy(files = f) } }
         }
+        scope.launch {
+            // Not read: nothing is said of it.
+            sources.boot
+                .retryWithBackoff { e ->
+                    log("boot record unreadable", e)
+                    mutableState.update { it.copy(boot = null) }
+                }.collect { b -> mutableState.update { it.copy(boot = b) } }
+        }
         scope.launch { controls.busy.collect { b -> mutableState.update { it.copy(appScanBusy = b) } } }
         scope.launch { controls.failed.collect { f -> mutableState.update { it.copy(appScanFailed = f) } } }
     }
@@ -156,15 +170,23 @@ class HomeViewModel(
      * The notice before the first start was accepted. If that cannot be written the filter starts all the same, and the
      * next time it asks again.
      */
-    @Suppress("TooGenericExceptionCaught") // Whatever fails is logged, and the notice comes again.
-    fun acceptFilterNotice() {
+    fun acceptFilterNotice() = store("filter notice not stored", sources.acceptFilterNotice)
+
+    /** «Entendido» of the boot card. If it cannot be written, the card stays. */
+    fun bootUnderstood() = store("boot card not closed", sources.bootUnderstood)
+
+    @Suppress("TooGenericExceptionCaught") // Whatever fails is logged, and what was closed comes again.
+    private fun store(
+        failure: String,
+        write: suspend () -> Unit,
+    ) {
         scope.launch {
             try {
-                sources.acceptFilterNotice()
+                write()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log("filter notice not stored", e)
+                log(failure, e)
             }
         }
     }

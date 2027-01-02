@@ -92,6 +92,10 @@ class HomeActions(
     val onNotificationSettings: () -> Unit = {},
     /** The phone's network settings, where private DNS is. */
     val onNetworkSettings: () -> Unit = {},
+    /** This app's page in Android's settings. */
+    val onAppSettings: () -> Unit = {},
+    /** «Entendido» of the card about starting by itself. */
+    val onBootUnderstood: () -> Unit = {},
     /** The Files tab (Task 23); its switch, like the module tile, goes through [onModule] after the consent. */
     val files: FilesTabActions = FilesTabActions(),
 )
@@ -216,6 +220,7 @@ private fun HomeContent(
     notice: HomeNotice,
 ) {
     ShieldCard(state, actions = actions, notice = notice)
+    state.bootCard?.let { BootCardPanel(it, actions.onAppSettings, actions.onBootUnderstood) }
     // From the first start, and not only in the settings, where they stay: until the filter's notice is accepted.
     if (state.firstStart) {
         for (page in LegalPage.entries) LinkCard(stringResource(page.label)) { actions.onLegalPage(page) }
@@ -268,6 +273,8 @@ private fun withConsents(
         onOpen = actions.onOpen,
         onNotificationSettings = actions.onNotificationSettings,
         onNetworkSettings = actions.onNetworkSettings,
+        onAppSettings = actions.onAppSettings,
+        onBootUnderstood = actions.onBootUnderstood,
         files =
             FilesTabActions(
                 onEnabled = { onModule(ModuleKind.Files, it) },

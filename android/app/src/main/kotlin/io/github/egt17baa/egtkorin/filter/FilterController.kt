@@ -5,7 +5,6 @@ package io.github.egt17baa.egtkorin.filter
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
-import android.os.SystemClock
 import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.data.AllowedDomainDao
 import io.github.egt17baa.egtkorin.data.AllowedDomainEntity
@@ -151,12 +150,15 @@ class FilterController(
         FilterCommands(graph.settings, graph.db.allowedDomains(), System::currentTimeMillis)
     }
 
-    private val turn = VpnTurn(graph.otherVpn::connected, graph.gaveWay, SystemClock::elapsedRealtime)
+    private val turn = VpnTurn(graph.otherVpn::connected, graph.gaveWay, graph.bootLog)
 
     init {
         scope.launch {
-            graph.filterStatus.state.collect {
-                if (it is FilterState.Active || it is FilterState.Paused) serial.submit { turn.forget() }
+            graph.filterStatus.state.collect { now ->
+                if (now is FilterState.Active || now is FilterState.Paused) serial.submit { turn.forget() }
+                // On this queue, as the entries of each boot: always after what started it.
+                if (now is FilterState.Active) serial.submit { graph.bootLog.filterRuns() }
+                if (now is FilterState.Error) serial.submit { graph.bootLog.filterFailed() }
             }
         }
     }
@@ -203,7 +205,12 @@ class FilterController(
                     consent = { VpnService.prepare(app) == null },
                     start = { EgtKorinVpnService.start(app) },
                 )
-            said(resume.run(cause))
+            val outcome = resume.run(cause)
+            // The person is looking, and nothing is missing: a notice from the boot is over.
+            if (cause == ResumeCause.APP && outcome == ResumeOutcome.NOT_NEEDED) {
+                FilterNotifications.clearNotRunning(app)
+            }
+            said(outcome)
         }
 
     /** [resumeIfWanted] after a reboot or an update, where nobody is looking: never without an answer. */

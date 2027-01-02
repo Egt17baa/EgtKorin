@@ -13,11 +13,14 @@ import java.util.concurrent.atomic.AtomicReference
 internal const val BOOT_RETRY_LIMIT_MS = 3_000L
 
 /** What [FilterResume] found, and did. */
-internal enum class ResumeOutcome {
+internal enum class ResumeOutcome(
+    /** The filter is as it was left. */
+    val wentWell: Boolean = false,
+) {
     /** The switch is off, the filter runs, or it stopped by an error of its own, which waits for the user. */
-    NOT_NEEDED,
+    NOT_NEEDED(wentWell = true),
 
-    STARTED,
+    STARTED(wentWell = true),
 
     /** Android refused the service: the status says it ([FilterStatus.reportStartFailure]). */
     REFUSED,
@@ -51,6 +54,8 @@ internal class FilterResume(
     private val start: () -> Boolean,
 ) {
     suspend fun run(cause: ResumeCause): ResumeOutcome {
+        // Before the settings, which may not be read in time: the checks count from here.
+        turn.entered(cause)
         val needed = settings.stored.first().filterEnabled && status.canResume()
         return if (needed) turn.refusal(cause) ?: resume() else ResumeOutcome.NOT_NEEDED
     }

@@ -47,6 +47,7 @@ import io.github.egt17baa.egtkorin.check.CheckResult
 import io.github.egt17baa.egtkorin.check.Refusal
 import io.github.egt17baa.egtkorin.core.NativeLoader
 import io.github.egt17baa.egtkorin.data.FileVerdict
+import io.github.egt17baa.egtkorin.files.ClockNow
 import io.github.egt17baa.egtkorin.files.FakeDocumentCalls
 import io.github.egt17baa.egtkorin.files.FileHash
 import io.github.egt17baa.egtkorin.files.FileScanEngine
@@ -57,6 +58,9 @@ import io.github.egt17baa.egtkorin.files.ParsedAnalysis
 import io.github.egt17baa.egtkorin.files.PickedScans
 import io.github.egt17baa.egtkorin.files.ProviderGate
 import io.github.egt17baa.egtkorin.files.StalkerwareFileAnswer
+import io.github.egt17baa.egtkorin.filter.BootRecord
+import io.github.egt17baa.egtkorin.filter.BootSeen
+import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.lists.UpdateRequest
 import io.github.egt17baa.egtkorin.lists.UpdateResult
 import io.github.egt17baa.egtkorin.report.ReportSaver
@@ -95,6 +99,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -126,17 +131,21 @@ class AppContentTest {
     private val watcher = hiddenRow().copy(packageName = WATCHER)
     private val homeSettings = MemorySettings()
     private var serverSet = false
+    private val bootSeen = MutableStateFlow(BootSeen(BootRecord(), ClockNow(0, 0, 1)))
+    private val filter = FakeFilterControls()
     private val home =
         HomeViewModel(
             NativeLoader {},
             HomeSources(
-                FakeFilterControls(),
+                filter,
                 homeSettings.settings,
                 flowOf(null),
                 { null },
                 { 0L },
                 privateDnsServerSet = { serverSet },
                 listsIncomplete = { emptySet() },
+                boot = bootSeen,
+                bootUnderstood = { bootSeen.update { it.copy(record = it.record.copy(understood = true)) } },
                 acceptFilterNotice = { homeSettings.update { it.copy(filterNoticeAccepted = true) } },
                 appScan = AppScanAccess(FakeAppsSources().sources(), {}, { true }, { true }),
             ),
@@ -664,6 +673,19 @@ class AppContentTest {
         show()
         rule.onNodeWithText("Abrir los ajustes de red").performScrollTo().performClick()
         assertEquals(AndroidSettings.ACTION_WIRELESS_SETTINGS, lastLaunched?.action)
+    }
+
+    /** This app's own page, and nowhere near the VPN's, where the only thing at hand may turn the filter off. */
+    @Test
+    fun the_card_about_starting_by_itself_leads_to_this_app_s_page_in_the_settings() {
+        bootSeen.value = BootSeen(BootRecord(boot = 1), ClockNow(0, 0, 1))
+        filter.state.value = FilterState.Active(emptySet())
+        show()
+        rule.onNodeWithText("Abrir en los ajustes de Android").performScrollTo().performClick()
+        assertEquals(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, lastLaunched?.action)
+        assertEquals("package:${checkNotNull(activity).packageName}", lastLaunched?.dataString)
+        rule.onNodeWithText("Entendido").performScrollTo().performClick()
+        rule.onNodeWithText("Abrir en los ajustes de Android").assertDoesNotExist()
     }
 
     /** Each opens its page in the browser, and only when it is tapped; the screens of Android have no part in it. */

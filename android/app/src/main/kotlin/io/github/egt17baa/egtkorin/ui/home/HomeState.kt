@@ -2,6 +2,9 @@
 // Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 package io.github.egt17baa.egtkorin.ui.home
 
+import io.github.egt17baa.egtkorin.files.WatchMode
+import io.github.egt17baa.egtkorin.filter.BootCard
+import io.github.egt17baa.egtkorin.filter.BootSeen
 import io.github.egt17baa.egtkorin.filter.ENGINE_UNAVAILABLE_REASON
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.filter.PrivateDnsServer
@@ -205,6 +208,8 @@ data class HomeState(
     val privateDnsBypass: StrictPrivateDns = StrictPrivateDns.NO,
     /** A private DNS server is set on the phone ([PrivateDnsServer]), with the filter on or off. */
     val privateDnsServerSet: Boolean = false,
+    /** How the protection started when the phone was turned on; null: not known, and nothing is said of it. */
+    val boot: BootSeen? = null,
     /** Another app's VPN is connected; null: it cannot be known. */
     val otherVpn: Boolean? = false,
     val operatorFallback: Boolean = false,
@@ -349,6 +354,16 @@ data class HomeState(
             is FilterState.Error -> Shield.Error(f.reason == ENGINE_UNAVAILABLE_REASON)
             is FilterState.Active -> activeShield(f.missing, f.noList)
         }
+
+    /** The card about starting by itself, under the shield. */
+    val bootCard: BootCard?
+        get() =
+            BootCard.of(
+                boot,
+                filterRuns = filter is FilterState.Active,
+                watchRuns = files.watch == WatchMode.REALTIME || files.watch == WatchMode.PARTIAL,
+                privateDns = bypass == StrictPrivateDns.YES,
+            )
 
     /** What the filter says of private DNS, or the phone itself: either is enough for a yes. */
     val bypass: StrictPrivateDns

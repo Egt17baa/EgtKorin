@@ -103,6 +103,8 @@ class MainActivity :
                 listsIncomplete = { graph.listsStore.trusted()?.incomplete },
                 privateDnsServerSet = graph.privateDnsServer::isSet,
                 otherVpn = graph.otherVpn::connected,
+                boot = graph.bootSeen(),
+                bootUnderstood = { graph.bootLog.understood() },
                 acceptFilterNotice = { graph.settings.update { it.copy(filterNoticeAccepted = true) } },
             )
         }

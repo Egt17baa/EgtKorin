@@ -3,6 +3,11 @@
 package io.github.egt17baa.egtkorin.ui.home
 
 import io.github.egt17baa.egtkorin.core.NativeLoader
+import io.github.egt17baa.egtkorin.files.ClockNow
+import io.github.egt17baa.egtkorin.filter.BootCard
+import io.github.egt17baa.egtkorin.filter.BootEntry
+import io.github.egt17baa.egtkorin.filter.BootRecord
+import io.github.egt17baa.egtkorin.filter.BootSeen
 import io.github.egt17baa.egtkorin.filter.FilterState
 import io.github.egt17baa.egtkorin.filter.StrictPrivateDns
 import io.github.egt17baa.egtkorin.settings.FilterCategory
@@ -17,9 +22,11 @@ import io.github.egt17baa.egtkorin.ui.apps.FakeAppsSources
 import io.github.egt17baa.egtkorin.ui.apps.ScanAction
 import io.github.egt17baa.egtkorin.ui.files.FilesAccess
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -44,6 +51,7 @@ class HomeViewModelTest {
     private var writeFails = false
     private var serverSet = false
     private var otherVpn: Boolean? = false
+    private var boot: Flow<BootSeen> = emptyFlow()
     private var resumeAnswer = true
 
     private fun sources(
@@ -61,6 +69,11 @@ class HomeViewModelTest {
         stored = stored,
         privateDnsServerSet = { serverSet },
         otherVpn = { otherVpn },
+        boot = boot,
+        bootUnderstood = {
+            check(!writeFails) { "datastore" }
+            written += "understood"
+        },
         acceptFilterNotice = {
             check(!writeFails) { "datastore" }
             settings.value = settings.value.copy(filterNoticeAccepted = true)
@@ -172,6 +185,33 @@ class HomeViewModelTest {
             vm.visible(true)
             testScheduler.advanceTimeBy(60_001)
             assertEquals(true, vm.state.value.otherVpn)
+            vm.close()
+        }
+
+    @Test
+    fun `how the protection started is followed, and not read it says nothing`() =
+        runTest {
+            val seen = BootSeen(BootRecord(boot = 1, first = BootEntry.APP), ClockNow(0, 0, 1))
+            var fails = true
+            boot =
+                flow {
+                    emit(seen)
+                    if (fails) {
+                        fails = false
+                        error("datastore")
+                    }
+                    delay(Long.MAX_VALUE)
+                }
+            controls.state.value = FilterState.Active(emptySet())
+            val vm = viewModel()
+            testScheduler.runCurrent()
+            assertEquals(null, vm.state.value.bootCard)
+            testScheduler.advanceTimeBy(60_000)
+            assertEquals("read again", BootCard.UNSEEN, vm.state.value.bootCard)
+
+            vm.bootUnderstood()
+            testScheduler.runCurrent()
+            assertEquals(listOf("understood"), written)
             vm.close()
         }
 

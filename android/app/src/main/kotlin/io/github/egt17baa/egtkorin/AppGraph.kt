@@ -111,6 +111,8 @@ import io.github.egt17baa.egtkorin.files.StorageAccessMonitor
 import io.github.egt17baa.egtkorin.files.WatchCoordinator
 import io.github.egt17baa.egtkorin.files.WatchedFolders
 import io.github.egt17baa.egtkorin.files.WatchedRoot
+import io.github.egt17baa.egtkorin.filter.BootLog
+import io.github.egt17baa.egtkorin.filter.BootSeen
 import io.github.egt17baa.egtkorin.filter.DataStoreGaveWay
 import io.github.egt17baa.egtkorin.filter.FilterController
 import io.github.egt17baa.egtkorin.filter.FilterStatus
@@ -167,6 +169,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -777,6 +780,21 @@ class AppGraph(
         )
     }
 
+    /** Whether the protection starts by itself when the phone is turned on, in its own DataStore. */
+    val bootLog: BootLog by lazy {
+        BootLog(
+            scanCursorDataStore(CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+                appContext.preferencesDataStoreFile(BOOT_LOG_FILE)
+            },
+            clock = ::clockNow,
+            switches = { settings.stored.first().let { it.filterEnabled to it.filesEnabled } },
+        )
+    }
+
+    /** What [bootLog] says, with the clocks to judge it by. May throw (an unreadable record is unknown). */
+    fun bootSeen(): Flow<BootSeen> =
+        combine(bootLog.record, clockTicks) { record, now -> BootSeen(record, now) }.flowOn(Dispatchers.Default)
+
     /** Whether another app's VPN is connected now. */
     internal val otherVpn: OtherVpn by lazy {
         OtherVpn(appContext.getSystemService(ConnectivityManager::class.java), Process.myUid())
@@ -1289,6 +1307,7 @@ class AppGraph(
         const val FULL_SCAN_CURSOR_FILE = "file_scan"
         const val CHECK_STAMPS_FILE = "file_checks"
         const val GAVE_WAY_FILE = "vpn_gave_way"
+        const val BOOT_LOG_FILE = "boot_log"
         const val LARGE_FILES_FILE = "file_large"
         const val CLOCK_TICK_MS = 60_000L
         const val LISTS_DIR = "lists"

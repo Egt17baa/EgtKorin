@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.VpnService
 import androidx.work.ListenableWorker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
@@ -26,9 +27,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,7 +44,10 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowVpnService
+import java.time.Duration
+import android.provider.Settings as AndroidSettings
 
 /** What starts the filter that the user left on, on the app's real entries: the reboot, the app open, the check. */
 @RunWith(RobolectricTestRunner::class)
@@ -269,6 +277,31 @@ class FilterComesBackTest {
         }
     }
 
+    /** It could not be checked, and the person has come to see: with the switch off there is nothing to say. */
+    @Test
+    fun `opening the app takes the notice away though the filter is off`() {
+        store(Settings(filterEnabled = false))
+        sayNotRunning(app, ResumeOutcome.UNKNOWN)
+        runBlocking { graph.filter.resumeIfWanted(ResumeCause.CHECK).join() }
+        assertNotNull("nobody has come", notice())
+        open().pause().stop().destroy()
+        asked()
+        assertNull(notice())
+    }
+
+    /** The count outlives the process, in its own file: a check late after a late unlock does not cut the other off. */
+    @Test
+    fun `a check waits after giving way, in the app itself`() {
+        nextBoot()
+        giveWay()
+        nextBoot()
+        runBlocking { FileScanWorker.graphRun(app, FileScanMode.PERIODIC).run(FileScanMode.PERIODIC) }
+        assertEquals("just now", 0, asked())
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(11))
+        runBlocking { FileScanWorker.graphRun(app, FileScanMode.PERIODIC).run(FileScanMode.PERIODIC) }
+        assertEquals("eleven minutes later", 1, asked())
+    }
+
     @Test
     fun `a start that Android refuses is said, and only that`() {
         sayNotRunning(app, ResumeOutcome.STARTED)
@@ -283,7 +316,89 @@ class FilterComesBackTest {
         )
     }
 
+    /** As the phone counts its boots; each call is the next one. */
+    private fun nextBoot() {
+        AndroidSettings.Global.putInt(app.contentResolver, AndroidSettings.Global.BOOT_COUNT, ++boots)
+    }
+
+    private fun noted(): BootRecord {
+        shadowOf(app.mainLooper).idle()
+        return runBlocking {
+            withTimeout(WAIT_MS) { graph.filter.launch { }.join() }
+            graph.bootLog.record.first()
+        }
+    }
+
+    private fun runsNow(state: FilterState) {
+        val before = noted()
+        graph.filterStatus.claim(this, state)
+        runBlocking {
+            withTimeoutOrNull(NOTE_MS) { while (graph.bootLog.record.first() == before) delay(POLL_MS) }
+        }
+        graph.filterStatus.publish(this, FilterState.Off)
+        graph.filterStatus.release(this)
+    }
+
+    /** What starts the app after the phone is turned on, on its real entries: the card rests on what came first. */
+    @Test
+    fun `what came first in each boot is noted`() {
+        store(Settings(filterEnabled = true))
+        graph.filter
+        nextBoot()
+        boot()
+        asked()
+        runsNow(FilterState.Active(emptySet()))
+        val good = noted()
+        assertEquals(BootEntry.BROADCAST to true, good.first to (good.toldMs != null))
+        assertTrue("it ran, and nobody opened the app", good.everByItself)
+
+        nextBoot()
+        val opened = open()
+        assertEquals(BootEntry.APP, noted().first)
+        assertTrue(noted().seenBefore && noted().toldMs == null)
+        opened.pause().stop().destroy()
+
+        nextBoot()
+        app.sendBroadcast(Intent(Intent.ACTION_MY_PACKAGE_REPLACED).setClass(app, BootReceiver::class.java))
+        assertEquals("an update", BootEntry.OTHER to null, noted().let { it.first to it.toldMs })
+
+        nextBoot()
+        runBlocking { FileScanWorker.graphRun(app, FileScanMode.PERIODIC).run(FileScanMode.PERIODIC) }
+        assertEquals("the files' check", BootEntry.OTHER, noted().first)
+        nextBoot()
+        runBlocking { AppScanWorker.graphRun(app).run(ScanMode.CHANGES) }
+        assertEquals("the apps' check", BootEntry.OTHER, noted().first)
+
+        for ((action, entry) in listOf(null to BootEntry.OTHER, VpnService.SERVICE_INTERFACE to BootEntry.SYSTEM)) {
+            nextBoot()
+            val service = Robolectric.buildService(EgtKorinVpnService::class.java, Intent(action)).create()
+            service.startCommand(0, 1)
+            assertEquals("$action", entry, noted().first)
+            service.destroy()
+        }
+        asked()
+    }
+
+    /** What runs after that was not by itself. */
+    @Test
+    fun `a reboot whose start did not go well is noted`() {
+        giveWay()
+        nextBoot()
+        boot()
+        asked()
+        assertTrue("it gave way", noted().failed)
+        nextBoot()
+        store(Settings(filterEnabled = false))
+        boot()
+        asked()
+        assertFalse("it was off", noted().failed)
+        runsNow(FilterState.Error(ENGINE_UNAVAILABLE_REASON))
+        assertTrue("it stopped by an error", noted().failed)
+    }
+
     private companion object {
+        var boots = 1
+        const val NOTE_MS = 5_000L
         const val WAIT_MS = 30_000L
         const val POLL_MS = 20L
         const val NATIVE_LOADER = "io.github.egt17baa.egtkorin.core.NativeLoader"

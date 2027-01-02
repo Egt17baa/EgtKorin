@@ -54,6 +54,9 @@ object AppIntents {
         return Intent(action, packageUri(packageName))
     }
 
+    /** This app's own «App info» screen: it takes no name, so it opens nobody else's without the safety warning. */
+    fun ownSettings(context: Context): Intent = appSettings(context.packageName)
+
     /** The accessibility settings, where the user turns a service off. */
     fun accessibilitySettings(): Intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
 
