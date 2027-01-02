@@ -65,7 +65,8 @@ internal class OtherReader(
 
     /**
      * The screen that says [marker] is in front, and the tool reads it whole; nothing of it reaches the service, by the
-     * windows or by the events, neither while it appeared, nor then, nor in the next moments.
+     * windows or by the events, neither while it appeared, nor then, nor in the next moments. It is left at its top:
+     * on a phone with hundreds of apps, looking for the first one from the end of the list takes longer than a step.
      */
     fun assertReadsNothing(
         what: String,
@@ -74,6 +75,7 @@ internal class OtherReader(
         ui.find("«$marker»") { marker in it.text.orEmpty() || marker in it.description.orEmpty() }
         val screen = (inSight() + ui.texts() - appName).filter { it.length >= MIN_WORDS }.distinct()
         assertTrue("the tool reads «$marker»: $screen", screen.any { marker in it })
+        ui.toTop()
         val given = mutableSetOf<String>()
         val until = SystemClock.elapsedRealtime() + LOOK_MS
         do {

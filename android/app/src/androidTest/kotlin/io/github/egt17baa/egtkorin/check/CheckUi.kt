@@ -297,9 +297,10 @@ internal class CheckUi(
         return found
     }
 
+    /** All the way: a list may have more pages than [texts] reads of it. */
     fun toTop() {
         var pages = 0
-        while (pages < MAX_PAGES && scroll(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) pages++
+        while (pages < MAX_PAGES_BACK && scroll(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) pages++
     }
 
     /** The tallest scrollable of the window (the text field may be one too). */
@@ -433,6 +434,7 @@ internal class CheckUi(
         private const val POLL_MS = 250L
         private const val MAX_NODES = 2_000
         private const val MAX_PAGES = 30
+        private const val MAX_PAGES_BACK = 200
         private const val MAX_SHOWN = 60
 
         val HEADINGS =
