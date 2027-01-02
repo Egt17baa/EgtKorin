@@ -6,9 +6,9 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import io.github.egt17baa.egtkorin.ui.theme.AuroraTheme
+import io.github.egt17baa.egtkorin.ui.theme.enableDarkEdgeToEdge
 
 /**
  * Reads «Comprobar con EgtKorin» (`ACTION_PROCESS_TEXT`) as hostile input: only `EXTRA_PROCESS_TEXT`, as a
@@ -48,7 +48,7 @@ class ProcessTextActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         keepOutOfRecentsThumbnail()
-        enableEdgeToEdge()
+        enableDarkEdgeToEdge()
         // A recreated screen already checked its text (the view model kept the result).
         if (savedInstanceState == null) ProcessTextIntake.read(intent)?.let(model::checkShared)
         setContent { AuroraTheme { CheckEntryRoute(model, liveScan, ::finish) } }

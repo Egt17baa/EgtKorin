@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -30,11 +31,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.ui.Discreet
@@ -301,19 +305,18 @@ private fun BottomBar(
     val colors = LocalAuroraColors.current
     val level = GlassLevel.Strong
     val text = colors.onGlass(level)
-    Row(
+    TabRows(
         modifier
             .fillMaxWidth()
             .padding(8.dp)
             .glass(level, RoundedCornerShape(28.dp))
             .padding(4.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
         Tab.entries.forEach { tab ->
             val isSelected = tab == selected
             Box(
                 Modifier
-                    .weight(1f)
+                    .widthIn(min = MIN_TOUCH)
                     .heightIn(min = 56.dp)
                     .glassSelection(isSelected, colors.seed)
                     .selectable(selected = isSelected, role = Role.Tab, onClick = { onSelect(tab) })
@@ -325,8 +328,45 @@ private fun BottomBar(
                     color = text,
                     style = MaterialTheme.typography.labelLarge,
                     textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
+        }
+    }
+}
+
+/**
+ * The tabs in as few rows as their whole words need: each takes the width of its own and an equal part of what is left.
+ * Equal widths broke the longest word on a phone.
+ */
+@Composable
+private fun TabRows(
+    modifier: Modifier = Modifier,
+    tabs: @Composable () -> Unit,
+) = Layout(tabs, modifier) { measurables, constraints ->
+    val full = constraints.maxWidth
+    val rows = mutableListOf<MutableList<Pair<Measurable, Int>>>()
+    for (tab in measurables) {
+        val width = tab.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(full)
+        val fits = rows.lastOrNull()?.let { row -> row.sumOf { it.second } + width <= full } ?: false
+        if (!fits) rows += mutableListOf<Pair<Measurable, Int>>()
+        rows.last() += tab to width
+    }
+    val placed =
+        rows.map { row ->
+            val spare = (full - row.sumOf { it.second }) / row.size
+            row.map { (tab, width) -> tab.measure(Constraints.fixedWidth(width + spare)) }
+        }
+    layout(full, placed.sumOf { row -> row.maxOf { it.height } }) {
+        var y = 0
+        for (row in placed) {
+            var x = 0
+            for (tab in row) {
+                tab.placeRelative(x, y)
+                x += tab.width
+            }
+            y += row.maxOf { it.height }
         }
     }
 }

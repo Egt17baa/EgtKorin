@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.provider.DocumentsContract
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -62,6 +61,7 @@ import io.github.egt17baa.egtkorin.ui.log.LogViewModel
 import io.github.egt17baa.egtkorin.ui.settings.LicensesViewModel
 import io.github.egt17baa.egtkorin.ui.settings.ListsStatus
 import io.github.egt17baa.egtkorin.ui.settings.SettingsViewModel
+import io.github.egt17baa.egtkorin.ui.theme.enableDarkEdgeToEdge
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -265,7 +265,7 @@ class MainActivity :
                 stop = { home.stop() },
                 memory = switchMemory,
             )
-        enableEdgeToEdge()
+        enableDarkEdgeToEdge()
         val models =
             ScreenModels(
                 home = { home },
