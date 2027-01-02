@@ -698,6 +698,32 @@ class QuarantineTest {
             assertNull(dao.get(id))
         }
 
+    /** What a cut restore left outside is told, so other apps must show it; nothing left: nothing asked. */
+    @Test
+    fun `what_a_cut_restore_left_outside_asks_to_be_indexed`() =
+        runBlocking {
+            val f = file("Download/evil.apk")
+            val id = (movePath(f) as MoveResult.Moved).id
+            val cut = dao.get(id)!!.copy(state = QuarantineState.RESTORING, restoreTarget = f.path)
+            val asked = mutableListOf<String>()
+
+            dao.upsert(cut)
+            quarantine(index = { asked += it }).recover()
+            assertEquals("nothing left outside", emptyList<String>(), asked)
+            assertEquals(QuarantineState.HELD, dao.get(id)?.state)
+
+            f.writeText("half")
+            val left = FakeQuarantineFs.identityOf(f)!!
+            dao.upsert(cut.copy(restoreDev = left.dev, restoreIno = left.ino))
+            quarantine(index = {
+                asked += it
+                error("no index")
+            }).recover()
+            assertEquals(listOf(f.path), asked)
+            assertEquals("a failed index changes nothing", QuarantineState.HELD, dao.get(id)?.state)
+            assertEquals("half", f.readText())
+        }
+
     /** A delete that the person confirmed restores nothing. */
     @Test
     fun `a_delete_does_not_ask_to_index`() =

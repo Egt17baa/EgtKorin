@@ -909,7 +909,7 @@ class Quarantine(
         return kept(failure ?: RestoreResult.Kept.OTHER)
     }
 
-    /** The restore is done, whatever comes of this. */
+    /** The file is there already, whatever comes of this. */
     @Suppress("TooGenericExceptionCaught") // Whatever the platform throws.
     private fun askToIndex(target: File) {
         try {
@@ -985,7 +985,10 @@ class Quarantine(
      */
     @Suppress("TooGenericExceptionCaught") // Rethrown unless the row was stored all the same.
     private suspend fun giveUp(row: QuarantineEntity) {
-        outside(row)?.let { notices.tell(NoticeKind.LEFT_BEHIND, it.name, it.path) }
+        outside(row)?.let {
+            notices.tell(NoticeKind.LEFT_BEHIND, it.name, it.path)
+            askToIndex(it) // the person is told of it: other apps must show it
+        }
         try {
             backToHeld(row)
         } catch (e: Exception) {

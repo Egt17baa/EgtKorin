@@ -3069,7 +3069,8 @@ probar.
     `restored_files`, fila de `file_scan_results` con el
     veredicto del motivo, la fecha y tamaño del restaurado, el analizador y la lista actuales y la marca que
     merecería (`NOT_MOVED` para una coincidencia, `RISK` para un riesgo: no se publica nada) [S10]; se borran `.q` y
-    la fila. Justo tras confirmarse, también en el arranque que la termina, se pide a Android que ponga el archivo en su
+    la fila. Justo tras confirmarse, también en el arranque que la termina, y con la copia que una restauración a medias
+    dejó fuera (la que dice su aviso), se pide a Android que ponga el archivo en su
     índice (`MediaScannerConnection.scanFile`, sin esperar; si falla no cambia nada). Un archivo que una app escribe por
     su ruta queda en ese índice como «todavía escribiéndose» y solo lo ve la app que lo escribió, así que no salía en
     las apps que listan desde ahí, aunque estuviera en su carpeta. Mover a la cuarentena no lo necesita (Android quita
@@ -3183,7 +3184,8 @@ probar.
     `scripts/test_log_without_exception_text.py` falla si `android.util.Log` recibe una excepción fuera de `SafeLog.kt`
     o si un mensaje lleva su texto; `SafeLogTest` y `NamesInLogTest` miran lo que se escribe. Quedan fuera las trazas
     de la compilación de depuración (`EgtKorinE2E`), que sí llevan rutas, y lo que Android escribe por su cuenta: si un
-    fallo cierra la app, el sistema registra la excepción con su texto. El permiso `UPDATE_APP_OPS_STATS`, que la CI
+    fallo cierra la app, el sistema registra la excepción con su texto, y al restaurar, Android escribe la ruta porque
+    se le pide indexar el archivo. El permiso `UPDATE_APP_OPS_STATS`, que la CI
     cuenta, lo dice la app con sus palabras cuando es lo que falta para leer la superposición de otra app.
   - **Al arrancar, al abrir la cuarentena y tras una excepción** (`EgtKorinApplication.onCreate` ⇒
     `AppGraph.recoverQuarantine()`, en segundo plano, solo en el proceso de la app y solo si existe la carpeta):
