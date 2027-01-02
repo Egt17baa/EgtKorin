@@ -189,5 +189,65 @@ class CheckFormsJob(unittest.TestCase):
         self.assertNotIn("secrets.", forms)
 
 
+class LongJobs(unittest.TestCase):
+    """The long tests of the engine are out of core.yml's job core, each in its own, and run when it runs."""
+    SKIP = "    if: github.event_name != 'schedule'"
+    ORACLE = ("no_reading_is_missed_and_no_piece_is_clean_for_every_character",
+              "no_reading_is_missed_with_two_odd_characters_many")
+    GATE = ("check::gate::tests::every_plain_shape_of_a_listed_name_is_danger",
+            "check::gate::tests::no_code_point_glued_to_a_listed_name_gives_a_good_result")
+    NET = ("check::net::tests::a_listed_name_in_every_place_is_never_a_good_result",)
+    # (tests, minutes that they took on a slow runner, building them too).
+    JOBS = {"check-readings": (ORACLE, 8), "check-gate": (GATE, 9), "check-net": (NET, 70)}
+
+    def run_step(self, job, passed, code=0):
+        """The last step of the job, with a `cargo` that says that so many tests passed and ends with `code`."""
+        block = job_block("core.yml", job)
+        body = textwrap.dedent("\n".join(l for l in block[len(block) - block[::-1].index("        run: |"):]
+                                         if l.startswith(" " * 10)))
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "core").mkdir()
+            head = ('cargo() { printf "%%s\\n" "$@" > "%s/asked"; echo "test result: ok. %d passed; 0 failed; 0 ignored"; '
+                    'return %d; }\n' % (tmp, passed, code))
+            done = subprocess.run(["bash", "-e", "-c", head + body], cwd=tmp, capture_output=True, text=True,
+                                  env={"PATH": "/usr/bin:/bin", "RUNNER_TEMP": tmp})
+            return done.returncode, (Path(tmp) / "asked").read_text(encoding="utf-8").splitlines()
+
+    def test_each_asks_for_its_tests_and_is_red_if_one_did_not_run(self):
+        for job, (tests, _) in self.JOBS.items():
+            code, asked = self.run_step(job, len(tests))
+            self.assertEqual(0, code, job)
+            for word in (*tests, "--locked", "--release", "--ignored", "--exact"):
+                self.assertIn(word, asked, job)
+            self.assertNotEqual(0, self.run_step(job, len(tests) - 1)[0], job)
+            self.assertNotEqual(0, self.run_step(job, len(tests), code=101)[0], job)
+
+    def test_each_runs_when_core_does_with_twice_its_time(self):
+        core = job_block("core.yml", "core")
+        for job, (_, minutes) in self.JOBS.items():
+            block = job_block("core.yml", job)
+            self.assertEqual([self.SKIP], [l for l in block if re.match(r"^ +if:", l)], job)
+            self.assertIn(self.SKIP, core)
+            text = "\n".join(block)
+            for word in ("needs:", "continue-on-error", "secrets.", "permissions:"):
+                self.assertNotIn(word, text, job)
+            limits = re.findall(r"^    timeout-minutes: (\d+)$", text, re.M)
+            self.assertEqual(1, len(limits), job)
+            self.assertGreaterEqual(int(limits[0]), 2 * minutes, job)
+            forms = "\n".join(job_block("core.yml", "check-forms"))
+            same = forms[forms.index("    steps:"):forms.index("      # A renamed")]
+            self.assertIn(same, text, job)
+
+    def test_in_core_the_short_checks_come_before_the_tests(self):
+        core = "\n".join(job_block("core.yml", "core"))
+        tests = core.index("run: cd core && cargo test --locked")
+        for check in ("manifest-path: core/Cargo.toml", "manifest-path: core/fuzz/Cargo.toml", "check_direct_licenses.py",
+                      "third_party_licenses.py rust", "- name: heap counter stays out", "- name: test hooks stay out"):
+            self.assertEqual(1, core.count(check), check)
+            self.assertLess(core.index(check), tests, check)
+        for long in (*self.ORACLE, *self.GATE, *self.NET):
+            self.assertNotIn(long, core)
+
+
 if __name__ == "__main__":
     unittest.main()

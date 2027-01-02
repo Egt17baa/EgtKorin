@@ -30,7 +30,8 @@ jobs:
   core:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    # Forty-seven minutes on the runner; it can be much slower.
+    # Some forty-five minutes on a slow runner, half on a fast one: no more than half of its limit. What takes
+    # longer has its own job (check-readings, check-gate, check-net).
     timeout-minutes: 120
     steps:
       # The repository uses git's SHA-256 object format, which actions/checkout
@@ -59,106 +60,7 @@ jobs:
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal --component rustfmt --no-self-update
           cd core/fuzz && cargo "+$NIGHTLY" fmt --check
-      # fuzz-smoke runs only on schedule and by hand, so a type change in core could break a fuzz target
-      # unseen (Rust audit I1: jni_scan_app stopped compiling for days). Type-check every target on every
-      # push with the same dated nightly and the `--cfg fuzzing` that cargo-fuzz passes; nothing is linked or run.
-      - name: fuzz targets compile
-        env:
-          RUSTFLAGS: --cfg fuzzing
-        run: cd core/fuzz && cargo "+$NIGHTLY" check --locked --bins
-      - name: clippy
-        run: cd core && cargo clippy --locked --all-targets -- -D warnings
-      - name: test
-        run: cd core && cargo test --locked
-      # The analyzer's crash and hang hooks are compiled only with their feature, which no step above
-      # turns on: without this, a broken hook would first fail in the debug APK's build. Only a check, never a
-      # build; the guard below allows exactly this line.
-      - name: check with the test hooks
-        run: cd core && cargo check --locked --all-targets -p korin-core -p korin-jni --features test-hooks
-      # Wall-clock guard of TrackerDb::detect (sorted prefix table): ignored in debug builds,
-      # meaningful only optimised. A renamed or moved test would leave "0 passed; N filtered out"
-      # and exit 0: the step requires the one test to have run and passed.
-      - name: tracker detection timing (release)
-        run: |
-          set -euo pipefail
-          cd core
-          cargo test --locked --release -p korin-core --test trackers -- --ignored --exact detect_100_sigs_65535_names_under_50ms \
-            2>&1 | tee "$RUNNER_TEMP/tracker-timing.log"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/tracker-timing.log" \
-            || { echo "::error::detect_100_sigs_65535_names_under_50ms did not run (no test matched the name)"; exit 1; }
-      # Wall-clock guard of check::extract (one pass over 64 KiB, 2 000 candidates and hostile shapes):
-      # ignored in debug builds; the step requires the one test to have run and passed.
-      - name: link extraction timing (release)
-        run: |
-          set -euo pipefail
-          cd core
-          cargo test --locked --release -p korin-core --test check_extract -- --ignored --exact text_of_64_kib_runs_under_200_ms \
-            2>&1 | tee "$RUNNER_TEMP/extract-timing.log"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/extract-timing.log" \
-            || { echo "::error::text_of_64_kib_runs_under_200_ms did not run (no test matched the name)"; exit 1; }
-      # Wall-clock guard of the message signals (check_text over 64 KiB of brand names and links with the
-      # real data/marcas.json): ignored in debug builds; the step requires the one test to have run and passed.
-      - name: message signals timing (release)
-        run: |
-          set -euo pipefail
-          cd core
-          cargo test --locked --release -p korin-core --test check_message -- --ignored --exact message_of_64_kib_with_real_brands_runs_under_200_ms \
-            2>&1 | tee "$RUNNER_TEMP/message-timing.log"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/message-timing.log" \
-            || { echo "::error::message_of_64_kib_with_real_brands_runs_under_200_ms did not run (no test matched the name)"; exit 1; }
-      # The analysis of a large file in pages: the last of 9 999 entries of a ZIP of 4 GiB is told, and one that
-      # inflates to more than 8 GiB is not complete. Ignored in debug builds; the step requires the two tests to
-      # have run and passed.
-      - name: a file of 4 GiB in pages (release)
-        run: |
-          set -euo pipefail
-          cd core
-          cargo test --locked --release -p korin-core --test pages -- --ignored --exact \
-            a_zip_of_4_gib_is_read_whole the_pages_stop_at_8_gib_uncompressed \
-            2>&1 | tee "$RUNNER_TEMP/pages.log"
-          grep -Eq '^test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/pages.log" \
-            || { echo "::error::the two tests of a large file in pages did not run (no test matched a name)"; exit 1; }
-      # Bad news from any reading of a name, good news only from the whole (tests/support/check_oracle.rs): every
-      # Unicode character and every %XX, in four positions of a listed name, with an exact and a suffix entry, each
-      # in 8 of the oracle's frames chosen by a fixed seed (the fuzz targets read any name in any frame). Ignored in
-      # debug builds, where a part of it runs always; some three minutes in release on 4 cores.
-      # Also many names with two odd characters each. The step requires the two tests to have run and passed.
-      - name: every reading of a disguised name, every character (release)
-        run: |
-          set -euo pipefail
-          cd core
-          cargo test --locked --release -p korin-core --test check_run_oracle -- --ignored --exact \
-            no_reading_is_missed_and_no_piece_is_clean_for_every_character no_reading_is_missed_with_two_odd_characters_many \
-            2>&1 | tee "$RUNNER_TEMP/run-oracle.log"
-          grep -Eq '^test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/run-oracle.log" \
-            || { echo "::error::the two whole sweeps of check_run_oracle did not run (no test matched a name)"; exit 1; }
-      # The gate of plain writing (crates/korin-core/src/check/gate.rs): every plain way to write a listed name is
-      # «Peligro», with every pair of signs at each end, and no code point glued to one gives a good result. And the
-      # last net (net.rs): no listed name in view, in any place of a text or of a QR code and however it is encoded,
-      # gives a good result. Ignored in debug builds, where a part of the three runs always; thirty-two minutes on
-      # the runner, two thirds of this job.
-      - name: the gate of plain writing and the last net, every sign and every code point (release)
-        run: |
-          set -euo pipefail
-          cd core
-          cargo test --locked --release -p korin-core --lib -- --ignored --nocapture --exact \
-            check::gate::tests::every_plain_shape_of_a_listed_name_is_danger check::gate::tests::no_code_point_glued_to_a_listed_name_gives_a_good_result \
-            check::net::tests::a_listed_name_in_every_place_is_never_a_good_result \
-            2>&1 | tee "$RUNNER_TEMP/gate.log"
-          grep -Eq '^test result: ok\. 3 passed; 0 failed;' "$RUNNER_TEMP/gate.log" \
-            || { echo "::error::the three whole tests of the gate and of the net did not run (no test matched a name)"; exit 1; }
-      # The third judge of the link check: texts and QR codes with a disguised link, made in Python with its own
-      # Unicode table (scripts/disguised_links.py; a failure says that table's version). A few seconds here; the
-      # check-model job runs many more, by hand.
-      - name: generated links (release)
-        run: |
-          set -euo pipefail
-          python3 scripts/disguised_links.py 1 40000 > "$RUNNER_TEMP/generated.tsv"
-          cd core
-          KORIN_GENERATED="$RUNNER_TEMP/generated.tsv" cargo test --locked --release -p korin-core --test check_generated -- --ignored --exact no_generated_link_is_missed \
-            2>&1 | tee "$RUNNER_TEMP/generated.log"
-          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/generated.log" \
-            || { echo "::error::no_generated_link_is_missed did not run (no test matched the name)"; exit 1; }
+      # The checks that take little come before the long ones: a run that is cut still has them.
       # The heap counter (a cargo feature, a global allocator that counts every
       # allocation) is for the debug APK's own library only. Rust cannot tell a release build
       # from the debug APK's (both are `--release`), so this checks the build definitions: the
@@ -240,6 +142,176 @@ jobs:
           (cd core && cargo +1.100.1 about generate --frozen -m crates/korin-jni/Cargo.toml --format json \
             -o "$RUNNER_TEMP/about.json")
           python3 scripts/third_party_licenses.py rust --input "$RUNNER_TEMP/about.json" --check
+      # fuzz-smoke runs only on schedule and by hand, so a type change in core could break a fuzz target
+      # unseen (Rust audit I1: jni_scan_app stopped compiling for days). Type-check every target on every
+      # push with the same dated nightly and the `--cfg fuzzing` that cargo-fuzz passes; nothing is linked or run.
+      - name: fuzz targets compile
+        env:
+          RUSTFLAGS: --cfg fuzzing
+        run: cd core/fuzz && cargo "+$NIGHTLY" check --locked --bins
+      - name: clippy
+        run: cd core && cargo clippy --locked --all-targets -- -D warnings
+      - name: test
+        run: cd core && cargo test --locked
+      # The analyzer's crash and hang hooks are compiled only with their feature, which no step above
+      # turns on: without this, a broken hook would first fail in the debug APK's build. Only a check, never a
+      # build; the guard below allows exactly this line.
+      - name: check with the test hooks
+        run: cd core && cargo check --locked --all-targets -p korin-core -p korin-jni --features test-hooks
+      # Wall-clock guard of TrackerDb::detect (sorted prefix table): ignored in debug builds,
+      # meaningful only optimised. A renamed or moved test would leave "0 passed; N filtered out"
+      # and exit 0: the step requires the one test to have run and passed.
+      - name: tracker detection timing (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --test trackers -- --ignored --exact detect_100_sigs_65535_names_under_50ms \
+            2>&1 | tee "$RUNNER_TEMP/tracker-timing.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/tracker-timing.log" \
+            || { echo "::error::detect_100_sigs_65535_names_under_50ms did not run (no test matched the name)"; exit 1; }
+      # Wall-clock guard of check::extract (one pass over 64 KiB, 2 000 candidates and hostile shapes):
+      # ignored in debug builds; the step requires the one test to have run and passed.
+      - name: link extraction timing (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --test check_extract -- --ignored --exact text_of_64_kib_runs_under_200_ms \
+            2>&1 | tee "$RUNNER_TEMP/extract-timing.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/extract-timing.log" \
+            || { echo "::error::text_of_64_kib_runs_under_200_ms did not run (no test matched the name)"; exit 1; }
+      # Wall-clock guard of the message signals (check_text over 64 KiB of brand names and links with the
+      # real data/marcas.json): ignored in debug builds; the step requires the one test to have run and passed.
+      - name: message signals timing (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --test check_message -- --ignored --exact message_of_64_kib_with_real_brands_runs_under_200_ms \
+            2>&1 | tee "$RUNNER_TEMP/message-timing.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/message-timing.log" \
+            || { echo "::error::message_of_64_kib_with_real_brands_runs_under_200_ms did not run (no test matched the name)"; exit 1; }
+      # The analysis of a large file in pages: the last of 9 999 entries of a ZIP of 4 GiB is told, and one that
+      # inflates to more than 8 GiB is not complete. Ignored in debug builds; the step requires the two tests to
+      # have run and passed.
+      - name: a file of 4 GiB in pages (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --test pages -- --ignored --exact \
+            a_zip_of_4_gib_is_read_whole the_pages_stop_at_8_gib_uncompressed \
+            2>&1 | tee "$RUNNER_TEMP/pages.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/pages.log" \
+            || { echo "::error::the two tests of a large file in pages did not run (no test matched a name)"; exit 1; }
+      # The third judge of the link check: texts and QR codes with a disguised link, made in Python with its own
+      # Unicode table (scripts/disguised_links.py; a failure says that table's version). A few seconds here; the
+      # check-model job runs many more, by hand.
+      - name: generated links (release)
+        run: |
+          set -euo pipefail
+          python3 scripts/disguised_links.py 1 40000 > "$RUNNER_TEMP/generated.tsv"
+          cd core
+          KORIN_GENERATED="$RUNNER_TEMP/generated.tsv" cargo test --locked --release -p korin-core --test check_generated -- --ignored --exact no_generated_link_is_missed \
+            2>&1 | tee "$RUNNER_TEMP/generated.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/generated.log" \
+            || { echo "::error::no_generated_link_is_missed did not run (no test matched the name)"; exit 1; }
+  # The long tests of the core job, side by side: each one uses all the processors of its machine.
+  check-readings:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    # Some eight minutes on a slow runner with the build.
+    timeout-minutes: 60
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-14
+        with:
+          toolchain: "1.100.1"
+      # Bad news from any reading of a name, good news only from the whole (tests/support/check_oracle.rs): every
+      # Unicode character and every %XX, in four positions of a listed name, with an exact and a suffix entry, each
+      # in 8 of the oracle's frames chosen by a fixed seed (the fuzz targets read any name in any frame). Ignored in
+      # debug builds, where a part of it runs always.
+      # Also many names with two odd characters each. The step requires the two tests to have run and passed.
+      - name: every reading of a disguised name, every character (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --test check_run_oracle -- --ignored --exact \
+            no_reading_is_missed_and_no_piece_is_clean_for_every_character no_reading_is_missed_with_two_odd_characters_many \
+            2>&1 | tee "$RUNNER_TEMP/run-oracle.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/run-oracle.log" \
+            || { echo "::error::the two whole sweeps of check_run_oracle did not run (no test matched a name)"; exit 1; }
+  check-gate:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    # Some nine minutes on a slow runner with the build, counted from a run with check-net's test beside them.
+    timeout-minutes: 60
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-14
+        with:
+          toolchain: "1.100.1"
+      # The gate of plain writing (crates/korin-core/src/check/gate.rs): every plain way to write a listed name is
+      # «Peligro», with every pair of signs at each end, and no code point glued to one gives a good result. Ignored in
+      # debug builds, where a part of the two runs always. The step requires the two tests to have run and passed.
+      - name: the gate of plain writing, every sign and every code point (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --lib -- --ignored --nocapture --exact \
+            check::gate::tests::every_plain_shape_of_a_listed_name_is_danger check::gate::tests::no_code_point_glued_to_a_listed_name_gives_a_good_result \
+            2>&1 | tee "$RUNNER_TEMP/gate.log"
+          grep -Eq '^test result: ok\. 2 passed; 0 failed;' "$RUNNER_TEMP/gate.log" \
+            || { echo "::error::the two whole tests of the gate did not run (no test matched a name)"; exit 1; }
+  check-net:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    # Some seventy minutes on a slow runner with the build, counted in the same way.
+    timeout-minutes: 180
+    steps:
+      - name: checkout (sha256 repository)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$AUTH"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth=1 origin "${{ github.sha }}"
+          git checkout -q --detach FETCH_HEAD
+          git log --oneline -1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch, 2026-11-14
+        with:
+          toolchain: "1.100.1"
+      # The last net (net.rs): no listed name in view, in any place of a text or of a QR code and however it is
+      # encoded, gives a good result. Ignored in debug builds, where a part of it runs always. The step requires the
+      # one test to have run and passed.
+      - name: the last net, every place and every code point (release)
+        run: |
+          set -euo pipefail
+          cd core
+          cargo test --locked --release -p korin-core --lib -- --ignored --nocapture --exact \
+            check::net::tests::a_listed_name_in_every_place_is_never_a_good_result \
+            2>&1 | tee "$RUNNER_TEMP/net.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed;' "$RUNNER_TEMP/net.log" \
+            || { echo "::error::the whole test of the net did not run (no test matched the name)"; exit 1; }
   # The engine's tests on arm64 (Rust audit, question 4): GitHub's Linux arm64 runner, so the
   # aarch64 build of sha2, with the backend it selects on this CPU and then with its software
   # backend forced. Linux, not Android, and 64-bit only: armv7 is still never run.
