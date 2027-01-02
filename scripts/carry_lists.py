@@ -287,7 +287,9 @@ def main(argv=None, out=print):
                      "--popularity", "--popularity-top"):
             p.add_argument(flag, required=True)
     w = sub.add_parser("whole")
-    w.add_argument("--before", required=True)
+    w.add_argument("--before", required=True, help="the directory with every file of the release, its signature verified")
+    w.add_argument("--release", required=True, help="the release as the API gives it")
+    w.add_argument("--repo", required=True)
     c = sub.add_parser("count")
     c.add_argument("--manifest", required=True)
     a = ap.parse_args(argv)
@@ -300,6 +302,12 @@ def main(argv=None, out=print):
             try:
                 before = Before(a.before)
                 done = is_whole_today(before.manifest, "\n".join(before.lines), datetime.datetime.now(datetime.timezone.utc))
+                if done:
+                    import publish_lists as pl
+                    missing = pl.published_defects(a.before, strict_json.loads(Path(a.release).read_bytes())["body"], a.repo)
+                    if missing:
+                        print("::warning::what is published today is not whole: %s" % ", ".join(missing), file=sys.stderr)
+                    done = not missing
             except (OSError, ValueError, KeyError, TypeError):  # the run itself says what is wrong with it
                 done = False
             out("whole=%s" % str(done).lower())

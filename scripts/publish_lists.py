@@ -357,7 +357,8 @@ def check_bundle(kind, data, listed=None):
     of the compiled list, also unless that text is exactly its entries."""
     entries = b""
     try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+        # Whole first, to its checksum: tarfile stops reading before the end.
+        with tarfile.open(fileobj=io.BytesIO(gzip.decompress(data)), mode="r:") as tf:
             names = {m.name for m in tf.getmembers() if m.isfile()}
             if "entries-%s.txt" % kind in names:
                 entries = tf.extractfile("entries-%s.txt" % kind).read()
@@ -921,7 +922,11 @@ def load_source_counts(directory, manifest, build_out=None):
         raise PublishError("%s has no date for the danger source(s) %s of %s; nothing published"
                            % (UPSTREAM, ", ".join(sorted(map(str, undated))), MANIFEST))
     text = build_out.decode("utf-8", "replace") if isinstance(build_out, bytes) else (build_out or "")
-    lines = text.split("\n")
+    return source_counts_json(rows, text.split("\n"))
+
+
+def source_counts_json(rows, lines):
+    """source-counts.json: `rows` ({id: {"upstream_changed_at": day}}) with the counts of the build's report."""
     # Review of FP-3, I-1: a held source keeps its previous count (`held-baseline`), never today's, or the growth
     # alarm would hold it for one day only; a held source with no previous count gets none.
     held = {m.group(1) for m in map(HOLD_LINE.fullmatch, lines) if m}
@@ -936,6 +941,41 @@ def load_source_counts(directory, manifest, build_out=None):
     doc = {"version": 1, "sources": rows}
     doc.update(retirada_counts(lines))
     return (json.dumps(doc, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
+def published_defects(directory, body, repo, notice_path=DEFAULT_NOTICE):
+    """What is missing from a publication, or is not of it, one name for each: [] when it is whole. `directory`: every
+    asset of lists-current, downloaded, with the signature already verified; `body`: its notes. A publish that is cut
+    after the manifest leaves the licences, the counts or the notes of the one before, and the manifest does not say it.
+    Limit: of source-counts.json the counts are checked, and not the dates, which are nowhere else."""
+    d = Path(directory)
+
+    def same(name, data):
+        try:
+            return (d / name).read_bytes() == data
+        except OSError:
+            return False
+    try:
+        manifest, _, _, build_out = load_local(d)
+        doc = read_manifest(manifest)
+        rows = list_rows(doc)
+        notes = release_notes(repo, doc, build_out)
+        licences = list_licences_json(rows, load_sources_named(d, rows))
+    except PublishError:
+        return ["the lists, their sources or the report of the build"]
+    out = [] if same(LIST_LICENCES, licences) else [LIST_LICENCES]
+    try:
+        counts = strict_json.loads((d / SOURCE_COUNTS).read_bytes())["sources"]
+        dates = {sid: {"upstream_changed_at": row["upstream_changed_at"]} for sid, row in counts.items() if "upstream_changed_at" in row}
+        if not dates or not same(SOURCE_COUNTS, source_counts_json(dates, build_out.decode("utf-8").split("\n"))):
+            out.append(SOURCE_COUNTS)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, PublishError):
+        out.append(SOURCE_COUNTS)
+    if not same(NOTICE_ASSET, load_notice(notice_path)):
+        out.append(NOTICE_ASSET)
+    if not isinstance(body, str) or body.replace("\r\n", "\n").strip() != notes.strip():
+        out.append("the notes")
+    return out
 
 
 def retirada_counts(lines):
@@ -979,7 +1019,13 @@ def load_sources_assets(directory, rows):
     extra = sorted(found - set(want))
     if extra:
         raise PublishError("%s: a source asset for a list whose licence is not copyleft; nothing published" % extra[0])
-    bundles = {}
+    return load_sources_named(d, rows)
+
+
+def load_sources_named(directory, rows):
+    """{name: bytes} of the source asset of each copyleft list; PublishError if one is missing or is not of its kind."""
+    d, bundles = Path(directory), {}
+    want = {row[3]: row[0] for row in rows if row[3] is not None}
     for name, kind in sorted(want.items()):
         try:
             data = (d / name).read_bytes()

@@ -3,6 +3,7 @@
 # Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
 """Tests for check_closing_change.py: in throwaway repositories, with the real files of this one."""
 import contextlib
+import datetime
 import io
 import os
 import subprocess
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_closing_change as ccc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+TODAY = datetime.date(2027, 2, 10)
 LOCK, GATE, NOTICE, POLICY = "android/lists-snapshot.lock", "docs/release-gate.toml", "docs/legal/aviso-legal.md", "docs/legal/privacidad.md"
 
 
@@ -50,13 +52,13 @@ class Closing(unittest.TestCase):
         self.commit()
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = ccc.main(["--repo", str(self.dir), "--base", base or self.base, "--head", "HEAD"])
+            code = ccc.main(["--repo", str(self.dir), "--base", base or self.base, "--head", "HEAD"], today=TODAY)
         return code, out.getvalue()
 
-    def date(self, name, day="2027-02-01", languages=2):
+    def date(self, name, day="2027-02-01", languages=2, version="v1.0.0", tail=".*"):
         text = (self.dir / name).read_text(encoding="utf-8")
-        for pattern, line in ((ccc.STATUS[0], "*Versión de %s. Se aplica desde la versión 1.0.0.*" % day),
-                              (ccc.STATUS[1], "*Version of %s. It applies from version 1.0.0.*" % day))[:languages]:
+        for pattern, line in ((ccc.STATUS[0], "*Versión de %s. Se aplica a EgtKorin desde la versión %s%s" % (day, version, tail)),
+                              (ccc.STATUS[1], "*Version of %s. It applies to EgtKorin from version %s%s" % (day, version, tail)))[:languages]:
             text, n = pattern.subn(lambda _: line, text)
             self.assertEqual(n, 1, (name, line))
         (self.dir / name).write_text(text, encoding="utf-8")
@@ -80,7 +82,7 @@ class Closing(unittest.TestCase):
         self.edit("README.md", ("EgtKorin", "Otro"))
         self.commit()
         self.git("checkout", "-q", "closing")
-        (self.dir / LOCK).write_text((self.dir / LOCK).read_text().replace("generated_at=2026", "generated_at=2027"))
+        (self.dir / LOCK).write_text((self.dir / LOCK).read_text().replace("generated_at=2026-12-06", "generated_at=2027-02-02"))
         self.assertEqual(self.check("main")[0], 0)
 
     def test_anything_else_is_refused(self):
@@ -101,6 +103,12 @@ class Closing(unittest.TestCase):
             "one language dated": (lambda: self.date(POLICY, languages=1), POLICY),
             "two dates": (lambda: (self.date(POLICY), self.edit(POLICY, ("*Version of 2027-02-01", "*Version of 2027-02-02"))), POLICY),
             "a date that is not one": (lambda: self.date(POLICY, "2027-02-31"), POLICY),
+            "a date to come": (lambda: self.date(POLICY, "2027-02-11"), POLICY),
+            "a date before the project had any of them": (lambda: self.date(POLICY, "2026-12-31"), POLICY),
+            "something more beside the date": (lambda: self.date(POLICY, tail=". EgtKorin cobra 10 euros al mes.*"), POLICY),
+            "something else for the version": (lambda: self.date(POLICY, version="que quieras"), POLICY),
+            "two versions": (lambda: (self.date(POLICY), self.edit(POLICY, ("version v1.0.0", "version v1.0.1"))), POLICY),
+            "a snapshot to come": (lambda: self.edit(LOCK, ("generated_at=2026", "generated_at=2099")), LOCK),
             "a comment of the snapshot's lock": (lambda: self.edit(LOCK, ("# Floor", "# No floor")), LOCK),
             "a lock that is not one": (lambda: self.edit(LOCK, ("manifest_sha256=5", "manifest_sha256=x")), LOCK),
             "an older snapshot": (lambda: self.edit(LOCK, ("generated_at=2026", "generated_at=2025")), LOCK),

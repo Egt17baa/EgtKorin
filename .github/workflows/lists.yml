@@ -48,7 +48,7 @@ jobs:
   # - publish (write token, no secret): joins the lists and the signature,
   #   re-verifies with data/keys/lists.pub and publishes lists-current.
   # The second run of the day has nothing to do if what is published is of today and whole: no list withheld, kept or
-  # incomplete and no source held (scripts/carry_lists.py). What it cannot verify or read is not whole, and the build job
+  # incomplete, no source held, and every file and the notes of it there (scripts/carry_lists.py). What it cannot verify or read is not whole, and the build job
   # says what is wrong with it. Any other run goes straight to the build. Read-only, no secret.
   again:
     runs-on: ubuntu-latest
@@ -83,11 +83,13 @@ jobs:
           d="$RUNNER_TEMP/today"
           mkdir "$d"
           whole=whole=false
-          if gh release download lists-current --repo "$REPO" --dir "$d" -p manifest.json -p manifest.sig -p build.out; then
+          # Every file, and the notes: a publish that was cut after its manifest left those of the one before.
+          if gh release download lists-current --repo "$REPO" --dir "$d" &&
+              gh api "repos/$REPO/releases/tags/lists-current" > "$RUNNER_TEMP/release.json"; then
             rustup toolchain install 1.100.1 --profile minimal --no-self-update && rustup default 1.100.1
             (cd core && cargo build --locked --release -p korin-cli)
             if core/target/release/korin manifest verify --public data/keys/lists.pub --sig "$d/manifest.sig" "$d/manifest.json"; then
-              whole=$(python3 -I scripts/carry_lists.py whole --before "$d")
+              whole=$(python3 -I scripts/carry_lists.py whole --before "$d" --release "$RUNNER_TEMP/release.json" --repo "$REPO")
             fi
           fi
           echo "$whole" | tee -a "$GITHUB_OUTPUT"
@@ -712,6 +714,13 @@ jobs:
         run: |
           set -eu
           "$KORIN" manifest check "$RUNNER_TEMP/m/manifest.json" --max-future-hours 48
+      # An old run started again, or main moved since this one began: its data may be old (scripts/still_main.sh).
+      - name: the commit is still the head of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: scripts/still_main.sh
       # A missing secret stops this repository (a day without publishing must not look like a good one); a copy of the
       # repository has no key of its own: it says so and publishes nothing (docs/claves.md §1.3).
       - name: sign
@@ -857,6 +866,13 @@ jobs:
           else
             echo "::warning::no verified previous manifest; old list files are kept"
           fi
+      # Again: the signature may have waited, and only this job can be run again.
+      - name: the commit is still the head of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: scripts/still_main.sh
       - name: publish
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -884,5 +900,6 @@ jobs:
             else
               echo "- Result: publish failed (job status: ${{ job.status }}); if the release was left incomplete the next run fails until it is re-run by hand with bootstrap; see docs/claves.md §1.11 «Recuperación»"
               echo "- If the log says «stale run», the release changed after this run's build: start a new run (Run workflow); re-running this one fails the same way"
+              echo "- If it says that main has moved, its data may be old: start a new run too"
             fi
           } >> "$GITHUB_STEP_SUMMARY"

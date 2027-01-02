@@ -33,10 +33,11 @@ def uleb(n):
     return bytes(out + bytes([n]))
 
 
-def dex(classes, version=b"039"):
-    """A DEX file with what check_apk_jni.py reads of one."""
+def dex(classes, version=b"039", parents=None):
+    """A DEX file with what check_apk_jni.py reads of one; `parents`: {class: what it extends}, None for nothing."""
+    parents = {c: "Ljava/lang/RuntimeException;" for c in classes} | (parents or {})
     protos = sorted({p for ms in classes.values() for _, p, _ in ms})
-    strings = sorted({"V", *classes, *(x for ms in classes.values() for m, p, _ in ms for x in (m, *p))})
+    strings = sorted({"V", *classes, *filter(None, parents.values()), *(x for ms in classes.values() for m, p, _ in ms for x in (m, *p))})
     types = [s for s in strings if s == "V" or s.endswith(";")]
     methods = [(c, m, p) for c, ms in classes.items() for m, p, _ in ms]
     sizes = [4 * len(strings), 4 * len(types), 12 * len(protos), 0, 8 * len(methods), 32 * len(classes)]
@@ -61,7 +62,7 @@ def dex(classes, version=b"039"):
         for n, (_, _, flags) in enumerate(ms):
             body += uleb(first if n == 0 else 1) + uleb(flags) + uleb(0)
         first += len(ms)
-        tables[5] += struct.pack("<8I", types.index(c), 1, 0, 0, 0, 0, put(body) if ms else 0, 0)
+        tables[5] += struct.pack("<8I", types.index(c), 1, types.index(parents[c]) if parents[c] else 0xFFFFFFFF, 0, 0, 0, put(body) if ms else 0, 0)
     counts = (len(strings), len(types), len(protos), 0, len(methods), len(classes))
     head = b"dex\n" + version + b"\0" + bytes(0x38 - 8) + b"".join(struct.pack("<II", n, o) for n, o in zip(counts, at))
     return head.ljust(0x70, b"\0") + b"".join(tables) + bytes(tail)
@@ -127,6 +128,20 @@ class Names(unittest.TestCase):
                 code, _, err = self.run_on([dex(classes)])
                 self.assertEqual((code, err.count("\n")), (1, lines), err)
                 self.assertIn(said, err)
+
+    def test_what_the_exception_is(self):
+        for parent in ("Ljava/lang/Exception;", "Ljava/lang/Object;", "La/b;", None):
+            code, _, err = self.run_on([dex(APP, parents={caj.EXCEPTION: parent})])
+            self.assertEqual(code, 1)
+            self.assertIn("KorinException is not a RuntimeException", err)
+        # Of any other class it does not matter.
+        self.assertEqual(self.run_on([dex(APP, parents={NATIVE_CLASS: None})])[0], 0)
+
+    def test_two_native_methods_with_one_name(self):
+        # Java would give both the same function, whatever their parameters.
+        code, _, err = self.run_on([dex({**APP, NATIVE_CLASS: APP[NATIVE_CLASS] + [("nativeScan", (), NATIVE)]})])
+        self.assertEqual((code, err.count("\n")), (1, 1), err)
+        self.assertIn("nativeScan is more than one native method", err)
 
     def test_one_architecture_is_enough_to_fail(self):
         for abi in caj.ABIS:

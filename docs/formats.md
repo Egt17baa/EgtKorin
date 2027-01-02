@@ -2020,7 +2020,9 @@ del manifiesto que lo estrenó en `carried`. Nunca se compila una descarga vieja
 - `fp_triage.py` no responde por nombre mientras haya una lista de nombres conservada: sus respuestas dan una sola fecha.
 
 **Dos ejecuciones al día** (04:41 y 16:41 UTC). La segunda no hace nada si lo publicado es de ese día (UTC), lleva una
-firma válida y está entero: sin `carried`, `withheld` ni `incomplete`, y sin fuentes retenidas. Si la primera falló o le
+firma válida y está entero: sin `carried`, `withheld` ni `incomplete`, sin fuentes retenidas, y con todo lo demás de esa
+publicación (listas, fuentes adjuntas, `list-licences.json`, los recuentos de `source-counts.json`, `NOTICE.txt` y las
+notas; `published_defects()`): una publicación cortada después del manifiesto deja lo de la anterior. Si la primera falló o le
 faltó algo, la segunda compila y publica como cualquier otra.
 
 ## Compilación de listas
@@ -2641,7 +2643,9 @@ las fuentes, y una prueba ata las dos cosas. Deja ambos en `<dir>`, junto a la i
 los adjunta a la release del APK, `list-licences.json` siempre: `scripts/check_list_sources.py` exige que sean los de la
 instantánea de esa APK, al compilarla y otra vez antes de publicar, y sin ellos no hay release (un ensayo lo dice y
 sigue). En `lists-current`, la fuente adjunta de una lista que lleva la APK de alguna release no se borra al cambiar la
-lista; si no se puede leer qué llevan, no se borra ninguna. Un tipo retenido sí retira la suya. El APK copia `list-licences.json` a sus activos, y la pantalla «Licencias» nombra la licencia de cada lista incluida y, si es copyleft, dice que su
+lista; si no se puede leer qué llevan, no se borra ninguna. Un tipo retenido sí retira la suya,
+también si la lleva una APK: cada release de la APK tiene adjuntas sus propias copias y las conserva, y ni sus notas ni la
+app remiten a `lists-current` para ellas. El APK copia `list-licences.json` a sus activos, y la pantalla «Licencias» nombra la licencia de cada lista incluida y, si es copyleft, dice que su
 fuente se adjunta a la publicación de esa versión, con su enlace; en una compilación que no es una versión publicada,
 que se adjuntó a la publicación de las listas (`lists-current`), con el suyo. La app solo acepta las licencias que el proyecto
 puede producir (Apache-2.0, GPL-3.0-only, CC-BY-SA-4.0 y MPL-2.0, esta solo en `psl`), cada una con fuente adjunta

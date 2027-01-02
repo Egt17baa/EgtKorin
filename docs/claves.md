@@ -151,6 +151,10 @@ el mismo commit, descarga **solo** `manifest.json`, lo firma y lo verifica, y su
 manual lanzada desde una rama que no sea `main` es siempre un ensayo con una clave desechable, igual que
 las de `push`.
 
+**No relance una ejecución antigua** (*Re-run*): conserva su commit, y publicaría con fecha de hoy unos datos de
+antes, también lo que se ha retirado desde entonces. `sign` y `publish` lo impiden: si `main` ya no está en ese commit, o
+no se puede leer, la ejecución sale en rojo (`scripts/still_main.sh`). Lance una nueva (**Run workflow**).
+
 Dos comportamientos que conviene conocer:
 
 - **GitHub desactiva los flujos programados tras 60 días sin actividad en el repositorio** (en
