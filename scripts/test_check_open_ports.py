@@ -95,6 +95,11 @@ class FakeDevice:
     def sleep(self, seconds):
         pass
 
+    saw = "nothing"
+
+    def nodes(self):
+        return []
+
     def what_is_off(self):
         return list(self.off)
 
@@ -184,8 +189,9 @@ class WhatARedSays(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn("::error::open ports: not everything could be turned on", said)
         for line in ("POST_NOTIFICATIONS: granted=false, flags=[ USER_FIXED ]", "pkg=com.example.app id=1", "Starting",
-                     "EgtKorin: the filter did not start"):
+                     "EgtKorin: the filter did not start", "--- the screen now\n"):
             self.assertIn(line, said)
+        self.assertIn("«Protection»", said.split("--- the screen now\n")[1].split("\n")[0])
         for line in ("Another", "nothing of it", "other: granted"):
             self.assertNotIn(line, said)
 

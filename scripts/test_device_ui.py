@@ -161,5 +161,106 @@ class FilterOn(unittest.TestCase):
                 device_ui.Device("x", adb=adb).run("5", timeout=0.2)
 
 
+class Edge(device_ui.Device):
+    """A page of 320x640 seen from y=24 to y=560, with a bar of tabs from y=572 that lies over what is below. The tile of
+    the switch is at [top] and can be scrolled up to [last]; what the phone says of it is cut by the bar and not by the
+    end of the page, so the middle of a tile that hardly shows is not on it: a tap there does nothing. [slow]: seconds
+    from the tap to the switch on. [moves]: the screen never stays quiet, and uiautomator says so."""
+
+    HEIGHT = 130
+
+    def __init__(self, top, last=-500, slow=0, moves=False):
+        super().__init__("com.example.app", clock=lambda: self.now, sleep=self.pass_time)
+        self.now, self.top, self.last, self.slow, self.moves = 0, top, last, slow, moves
+        self.on, self.flips, self.taps = False, [], []
+
+    def pass_time(self, seconds):
+        self.now += seconds
+        for at in [f for f in self.flips if f <= self.now]:
+            self.flips.remove(at)
+            self.on = not self.on
+
+    def run(self, *args, timeout=60, check=True):
+        command = args[1]
+        self.pass_time(1)
+        if "uiautomator dump" in command:
+            return "ERROR: could not get idle state.\n" if self.moves else "UI hierchary dumped to: x\n"
+        if command.startswith("cat " + device_ui.DUMP):
+            if self.moves:
+                return "cat: no such file\n"
+            tile = ""
+            if self.top < 560:
+                tile = ('<node content-desc="Antivirus: Not active" checkable="true" checked="%s" bounds="[16,%d][154,%d]"/>'
+                        % ("true" if self.on else "false", max(self.top, 24), min(self.top + self.HEIGHT, 572)))
+            return ('<hierarchy><node bounds="[0,0][320,640]">%s<node text="Home" bounds="[12,572][71,628]"/></node></hierarchy>'
+                    % tile)
+        swipe = re.fullmatch(r"input swipe \d+ (\d+) \d+ (\d+) \d+", command)
+        if swipe:
+            self.top = max(self.last, self.top - (int(swipe[1]) - int(swipe[2])))
+        tap = re.fullmatch(r"input tap (\d+) (\d+)", command)
+        if tap:
+            self.taps.append(int(tap[2]))
+            if max(self.top, 24) <= self.taps[-1] < min(self.top + self.HEIGHT, 560):
+                self.flips.append(self.now + self.slow)
+                self.pass_time(0)
+        return ""
+
+
+class AtTheEdge(unittest.TestCase):
+    def test_a_switch_that_hardly_shows_is_brought_in_before_it_is_tapped(self):
+        for top in (557, 540, 500, -100):
+            phone = Edge(top)
+            phone.turn_on("Antivirus")
+            self.assertEqual((True, 1), (phone.on, len(phone.taps)), top)
+
+    def test_a_label_that_hardly_shows_is_brought_in_before_it_is_tapped(self):
+        phone = Edge(557)
+        phone.tap_text("Antivirus")
+        self.assertTrue(phone.on)
+
+    def test_what_cannot_be_brought_in_further_is_tapped_where_it_is(self):
+        phone = Edge(425, last=425)
+        phone.turn_on("Antivirus")
+        self.assertTrue(phone.on)
+        phone = Edge(425, last=425)
+        phone.tap_text("Antivirus")
+        self.assertTrue(phone.on)
+
+    def test_a_switch_that_takes_a_while_is_not_turned_off_again(self):
+        phone = Edge(300, slow=8)
+        phone.turn_on("Antivirus")
+        self.assertEqual((True, 1), (phone.on, len(phone.taps)))
+
+    def test_a_tap_that_did_nothing_is_given_again(self):
+        phone = Edge(300, slow=1000)
+        with self.assertRaises(device_ui.DeviceError):
+            phone.turn_on("Antivirus")
+        self.assertEqual(3, len(phone.taps))
+
+    def test_what_does_not_come_says_what_was_seen_last(self):
+        phone = Edge(300, slow=1000)
+        with self.assertRaises(device_ui.DeviceError) as red:
+            phone.turn_on("Antivirus")
+        for there in ("the switch «Antivirus» on; seen last (last tap at 85,365, ", "«Antivirus: Not active» [16,300][154,430] off", "«Home»"):
+            self.assertIn(there, str(red.exception))
+        with self.assertRaises(device_ui.DeviceError) as red:
+            Edge(300).tap_text("Files")
+        self.assertIn("Files; seen last (nothing tapped): ", str(red.exception))
+        self.assertIn("«Home»", str(red.exception))
+
+    def test_a_screen_that_could_not_be_read_says_why(self):
+        for ask in (lambda p: p.turn_on("Antivirus"), lambda p: p.tap_text("Files")):
+            with self.assertRaises(device_ui.DeviceError) as red:
+                ask(Edge(300, moves=True))
+            self.assertIn("nothing that uiautomator could read: ERROR: could not get idle state.", str(red.exception))
+
+    def test_a_wait_that_did_not_look_at_the_screen_does_not_tell_of_an_old_one(self):
+        phone = Edge(300)
+        phone.nodes()
+        with self.assertRaises(device_ui.DeviceError) as red:
+            phone.wait("something else", lambda: False, 5)
+        self.assertEqual("not within 5 s: something else", str(red.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,7 @@ import sys
 import tempfile
 
 import e2e_faults
-from device_ui import Device, DeviceError, strings
+from device_ui import Device, DeviceError, strings, told
 
 TABLES = ("tcp", "tcp6", "udp", "udp6")
 LISTEN, UNCONNECTED = "0A", "07"
@@ -182,10 +182,15 @@ def last_lines(device):
     return [line for line in lines if device.package in line or (line.split() + [""] * 3)[2] in pids][-200:]
 
 
+def screen(device):
+    """What is on the screen, or what uiautomator said instead."""
+    return [told(device.nodes()) or device.saw]
+
+
 def explain(device):
-    """For the log of a red: what may say why the filter's notification is not there. It never hides the red."""
-    for what, read_it in (("leave to post notifications", permission), ("notifications of the app", records),
-                          ("last lines of the app's log", last_lines)):
+    """For the log of a red: what may say why something is not on. It never hides the red."""
+    for what, read_it in (("the screen now", screen), ("leave to post notifications", permission),
+                          ("notifications of the app", records), ("last lines of the app's log", last_lines)):
         try:
             print("--- %s\n%s" % (what, "\n".join(read_it(device)) or "none"))
         except DeviceError as e:

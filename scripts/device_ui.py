@@ -75,6 +75,13 @@ def parse(xml):
     return [node for top in root.findall("node") for node in Node(top).walk()]
 
 
+def told(nodes):
+    """What a screen says, for the message of a red: each text with where it is and, if it can be on, whether it is."""
+    return " | ".join("«%s» [%d,%d][%d,%d]" % ((" ".join((n.text or n.desc).split())[:80],) + n.bounds)
+                      + (" on" if n.checked else " off" if n.checkable else "") + ("" if n.enabled else " disabled")
+                      for n in nodes if n.text or n.desc or n.checkable)[:3000]
+
+
 def switch(nodes, label):
     """The checkable node that says [label], itself or in something inside it; None without one."""
     return next((n for n in nodes if n.checkable and any(c.says(label) for c in n.walk())), None)
@@ -83,6 +90,7 @@ def switch(nodes, label):
 class Device:
     def __init__(self, package, adb=("adb",), clock=time.monotonic, sleep=time.sleep):
         self.package, self.adb, self.clock, self.sleep = package, list(adb), clock, sleep
+        self.saw, self.tapped = None, None  # What the last look read; where and when the last tap was.
 
     def run(self, *args, timeout=60, check=True):
         """What `adb ARGS` printed (stdout and stderr)."""
@@ -100,15 +108,24 @@ class Device:
         return self.run("shell", command, **kw)
 
     def wait(self, what, ready, limit=60, every=1):
-        """The first true answer of [ready], asked until [limit] seconds have passed."""
+        """The first true answer of [ready], asked until [limit] seconds have passed. An error says what was seen last,
+        if [ready] looks at the screen."""
+        self.saw = None
         end = self.clock() + limit
         while True:
             answer = ready()
             if answer:
                 return answer
             if self.clock() >= end:
-                raise DeviceError("not within %d s: %s" % (limit, what))
+                raise DeviceError("not within %d s: %s%s" % (limit, what, self.seen_last()))
             self.sleep(every)
+
+    def seen_last(self):
+        if self.saw is None:
+            return ""
+        x, y, at = self.tapped or (0, 0, None)
+        tap = "nothing tapped" if at is None else "last tap at %d,%d, %d s before" % (x, y, self.clock() - at)
+        return "; seen last (%s): %s" % (tap, self.saw)
 
     def uid(self):
         said = self.shell("cmd package list packages -U " + self.package)
@@ -119,18 +136,40 @@ class Device:
 
     def nodes(self):
         """The screen now; [] when uiautomator could not read it (it moves, or a window is opening)."""
-        self.shell("rm -f %s; uiautomator dump %s" % (DUMP, DUMP), check=False)
-        return parse(self.shell("cat " + DUMP, check=False))
+        said = self.shell("rm -f %s; uiautomator dump %s" % (DUMP, DUMP), check=False)
+        nodes = parse(self.shell("cat " + DUMP, check=False))
+        self.saw = told(nodes) if nodes else "nothing that uiautomator could read: " + " ".join(said.split())[:300]
+        return nodes
 
     def tap(self, node):
         left, top, right, bottom = node.bounds
         if right <= left or bottom <= top:
             raise DeviceError("nothing to tap: «%s» has no size" % (node.text or node.desc or node.id))
-        self.shell("input tap %d %d" % ((left + right) // 2, (top + bottom) // 2))
+        x, y = (left + right) // 2, (top + bottom) // 2
+        self.shell("input tap %d %d" % (x, y))
+        self.tapped = (x, y, self.clock())
 
-    def find(self, what, pick, limit=60, scroll=True):
-        """The first thing [pick] takes of a screen's nodes, scrolling down and then back up while it is not there."""
-        state = {"last": None, "up": False}
+    def in_reach(self, node, screen, before):
+        """True when [node] can be tapped where it is: its middle is well inside the [screen], or it does not move any
+        further. Else it is scrolled towards the middle. What hardly shows above a bar is not tapped there: part of what
+        Android says of it lies outside the page, and a tap on that does nothing. [before]: where it was in the last
+        look, kept here from one to the next."""
+        _, _, width, height = screen.bounds
+        middle = (node.bounds[1] + node.bounds[3]) // 2
+        if height // 5 <= middle <= height * 7 // 10 or before == [node.bounds]:
+            before.clear()
+            return True
+        before[:] = [node.bounds]
+        half = max(height // 16, min(abs(middle - height * 9 // 20), height * 7 // 20) // 2)
+        ends = (height // 2 + half, height // 2 - half)
+        start, end = ends if middle > height // 2 else reversed(ends)
+        self.shell("input swipe %d %d %d %d 1000" % (width // 2, start, width // 2, end))  # Slow: it stops where it is left.
+        return False
+
+    def find(self, what, pick, limit=60, scroll=True, reach=False):
+        """The first thing [pick] takes of a screen's nodes, scrolling down and then back up while it is not there. With
+        [reach], only once it can be tapped where it is."""
+        state, before = {"last": None, "up": False}, []
 
         def look():
             nodes = self.nodes()
@@ -144,11 +183,12 @@ class Device:
                 ends = (height * 3 // 4, height * 2 // 5)
                 start, end = reversed(ends) if state["up"] else ends
                 self.shell("input swipe %d %d %d %d 400" % (width // 2, start, width // 2, end))
-            return found
+            return None if found is not None and reach and not self.in_reach(found, nodes[0], before) else found
         return self.wait(what, look, limit)
 
     def tap_text(self, label, limit=60):
-        self.tap(self.find(label, lambda nodes: next((n for n in nodes if n.says(label) and n.enabled), None), limit))
+        self.tap(self.find(label, lambda nodes: next((n for n in nodes if n.says(label) and n.enabled), None), limit,
+                           reach=True))
 
     def allow_notifications(self):
         """The app may post notifications, as a person who says yes: without that the filter's own one is not there."""
@@ -159,11 +199,12 @@ class Device:
         self.shell("am start -W -n %s/io.github.egt17baa.egtkorin.MainActivity" % self.package)
 
     def turn_on(self, label, also=(), limit=90):
-        """The switch [label] on, with what Android or the app asks on the way ([also]: labels of its own buttons)."""
+        """The switch [label] on, with what Android or the app asks on the way ([also]: labels of its own buttons). It is
+        tapped again only after 10 s without an answer: a second tap on one that takes a while would turn it off."""
         def asked(node):
             return (node.id == VPN_OK and node.package == "com.android.vpndialogs" or node.id.endswith(ALLOW)
                     or node.text in also)
-        tapped = []
+        tapped, before = [], []
 
         def on():
             nodes = self.nodes()
@@ -176,9 +217,10 @@ class Device:
                 return self.find(label, lambda n: switch(n, label) or next((x for x in n if asked(x)), None)) is None
             if there.checked:
                 return True
-            if there.enabled and len(tapped) < 3:
-                tapped.append(there)
+            waited = not tapped or self.clock() - tapped[-1] >= 10
+            if there.enabled and len(tapped) < 3 and waited and self.in_reach(there, nodes[0], before):
                 self.tap(there)
+                tapped.append(self.clock())
             return False
         self.wait("the switch «%s» on" % label, on, limit)
 
