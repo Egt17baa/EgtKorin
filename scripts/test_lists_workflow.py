@@ -541,6 +541,10 @@ class DryRunWorkflow(unittest.TestCase):
         look = "\n".join(dict(steps(LISTS, AGAIN))["look at the lists of today"])
         self.assertIn("whole=whole=false", look)
         self.assertLess(look.index("manifest verify --public data/keys/lists.pub"), look.index("carry_lists.py whole"))
+        # Every file of it is looked at, and its notes.
+        self.assertIn('gh release download lists-current --repo "$REPO" --dir "$d" &&', look)
+        self.assertIn('gh api "repos/$REPO/releases/tags/lists-current" > "$RUNNER_TEMP/release.json"', look)
+        self.assertIn('carry_lists.py whole --before "$d" --release "$RUNNER_TEMP/release.json" --repo "$REPO")', look)
         for job in (AGAIN,):
             self.assertNotIn("secrets.", "\n".join(job_block(LISTS, job)))
 

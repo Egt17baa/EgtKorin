@@ -1772,6 +1772,101 @@ class Server:
         self.srv.server_close()
 
 
+class Whole(unittest.TestCase):
+    """published_defects(): what a publication of today lacks, whatever the point where its publish was cut."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.n = 0
+        (self.root / "NOTICE").write_bytes(NOTICE)
+        self.old, self.new = self.build("a.example\n", 2), self.build("a.example\nb.example\n", 3)
+
+    def folder(self):
+        self.n += 1
+        d = self.root / str(self.n)
+        d.mkdir()
+        return d
+
+    def build(self, trackers, day):
+        """A whole build with a copyleft list and its source."""
+        d = self.folder()
+        kfl = compile_list(d, "domains", trackers)
+        for p in d.iterdir():
+            p.unlink()
+        name = "trackers-%s.kfl" % sha(kfl)[:16]
+        make_dir(d, {name: kfl, "malware-bbbbbbbbbbbbbbbb.khs": b"BBBB"})
+        doc = json.loads((d / "manifest.json").read_bytes())
+        doc["generated_at"] = "2026-12-%02dT04:00:00Z" % day
+        for item in doc["lists"]:
+            if item["kind"] == "trackers":
+                item["sources"] = [{"name": "g", "url": "https://listas.example/g", "license": "GPL-3.0-only"}]
+        (d / "manifest.json").write_text(json.dumps(doc))
+        report = re.sub(r"(?m)^(source \S+ entries=)\d+", r"\g<1>%d" % (100 + day), REPORT)
+        self.assertNotEqual(report, REPORT)
+        (d / "build.out").write_text(pp.stamp(report, (d / "manifest.json").read_bytes()))
+        text = self.root / "entries-trackers.txt"
+        text.write_text(pl.entries_text(kfl, [trackers]))
+        (d / pl.source_asset_name(name)).write_bytes(pl.source_bundle("trackers", [text], {"kind": "trackers", "day": day}))
+        return d
+
+    def publish(self, api, d, previous=None):
+        extra = ["--previous-manifest", str(previous / "manifest.json")] if previous else []
+        return run(["--repo", "o/r", "--dir", str(d), "--notice", str(self.root / "NOTICE"), "--expect-live", live_sha(api), *extra],
+                   api=api, environ={})
+
+    def defects(self, api):
+        d = self.folder()
+        for name, data in api.store.items():
+            (d / name).write_bytes(data)
+        return pl.published_defects(d, api.body, "o/r", self.root / "NOTICE")
+
+    def test_whole_and_then_cut_at_each_step(self):
+        first = FakeApi(release=False)
+        self.assertEqual(self.publish(first, self.old)[0], 0)
+        self.assertEqual(self.defects(first), [])
+        steps = ["build.out", "manifest.sig", "manifest.json", "list-licences.json", "source-counts.json"]
+        for cut in steps + ["notes"]:
+            with self.subTest(cut):
+                api = FakeApi(first.store, body=first.body, fail_upload=cut)
+                if cut == "notes":
+                    api.update_release_body = mock.Mock(side_effect=pl.ApiError("boom"))
+                self.assertEqual(self.publish(api, self.new, self.old)[0], 1, "the run that is cut is red")
+                self.assertNotEqual(self.defects(api), [])
+                if cut in steps[3:] + ["notes"]:  # the manifest was there already: the second run finishes it
+                    again = FakeApi(api.store, body=api.body)
+                    self.assertEqual(self.publish(again, self.new, self.old)[0], 0)
+                    self.assertEqual(self.defects(again), [])
+
+    def test_each_file_has_to_be_the_one_of_the_manifest(self):
+        good = FakeApi(release=False)
+        self.publish(good, self.new)
+        source = next(n for n in good.store if n.startswith("source-t"))
+        other = next(p for p in self.old.iterdir() if p.name.startswith("source-t")).read_bytes()
+        names = [n for n in good.store]
+        self.assertEqual(len(names), 9)
+        for name in names:
+            for data in (None, b"", b"{}", other):
+                with self.subTest(name=name, data=data and data[:4]):
+                    api = FakeApi({**{n: d for n, d in good.store.items() if n != name}, **({} if data is None else {name: data})},
+                                  body=good.body)
+                    bad = self.defects(api)
+                    self.assertTrue(bad)
+                    self.assertNotIn("example", " ".join(bad))
+        self.assertTrue(source in names)
+        for body in (None, "", good.body + "x"):
+            self.assertEqual(self.defects(FakeApi(good.store, body=body if body is not None else 7)), ["the notes"])
+        # GitHub may give the same text with other ends of line.
+        self.assertEqual(self.defects(FakeApi(good.store, body=good.body.replace("\n", "\r\n"))), [])
+
+    def test_a_notice_of_another_day(self):
+        api = FakeApi(release=False)
+        self.publish(api, self.new)
+        (self.root / "NOTICE").write_bytes(NOTICE + b"more")
+        self.assertEqual(self.defects(api), ["NOTICE.txt"])
+
+
 class HttpTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

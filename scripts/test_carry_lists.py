@@ -352,14 +352,32 @@ class Commands(On):
 
     def test_whole_command_says_no_to_what_it_cannot_read(self):
         args = self.files(manifest(1, entry("ads")))[-1:]
+        release = self.dir / "release.json"
+        release.write_text(json.dumps({"body": "notes"}))
+        args += ["--release", release, "--repo", "o/r"]
+        asked, defects = [], []
+        patch = mock.patch("publish_lists.published_defects", lambda *a: asked.append(a) or defects)
+        patch.start()
+        self.addCleanup(patch.stop)
         self.assertEqual(self.main("whole", "--before", *args)[:2], (0, ["whole=false"]))
         today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT00:00:00Z")
         raw = json.dumps(dict(manifest(1, entry("ads")), generated_at=today)).encode()
         (self.dir / "prev" / "manifest.json").write_bytes(raw)
         self.assertEqual(self.main("whole", "--before", *args)[:2], (0, ["whole=false"]), "the report of another")
         (self.dir / "prev" / "build.out").write_text(pp.stamp(report(), raw), encoding="utf-8")
-        self.assertEqual(self.main("whole", "--before", *args)[:2], (0, ["whole=true"]))
-        self.assertEqual(self.main("whole", "--before", self.dir / "no")[:2], (0, ["whole=false"]))
+        self.assertEqual(asked, [], "not of today: nothing else to look at")
+        self.assertEqual(self.main("whole", "--before", *args), (0, ["whole=true"], ""))
+        self.assertEqual(asked, [(str(args[0]), "notes", "o/r")])
+        # Its manifest, signature and report are of today, and something else of it is not there.
+        defects.append("list-licences.json")
+        code, out, err = self.main("whole", "--before", *args)
+        self.assertEqual((code, out), (0, ["whole=false"]))
+        self.assertIn("::warning::what is published today is not whole: list-licences.json", err)
+        defects.clear()
+        for text in ("", "[]", "{"):
+            release.write_text(text)
+            self.assertEqual(self.main("whole", "--before", *args)[:2], (0, ["whole=false"]), text)
+        self.assertEqual(self.main("whole", "--before", self.dir / "no", *args[1:])[:2], (0, ["whole=false"]))
 
 
 class Publish(On):

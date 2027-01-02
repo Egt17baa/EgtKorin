@@ -2020,7 +2020,9 @@ del manifiesto que lo estrenó en `carried`. Nunca se compila una descarga vieja
 - `fp_triage.py` no responde por nombre mientras haya una lista de nombres conservada: sus respuestas dan una sola fecha.
 
 **Dos ejecuciones al día** (04:41 y 16:41 UTC). La segunda no hace nada si lo publicado es de ese día (UTC), lleva una
-firma válida y está entero: sin `carried`, `withheld` ni `incomplete`, y sin fuentes retenidas. Si la primera falló o le
+firma válida y está entero: sin `carried`, `withheld` ni `incomplete`, sin fuentes retenidas, y con todo lo demás de esa
+publicación (listas, fuentes adjuntas, `list-licences.json`, los recuentos de `source-counts.json`, `NOTICE.txt` y las
+notas; `published_defects()`): una publicación cortada después del manifiesto deja lo de la anterior. Si la primera falló o le
 faltó algo, la segunda compila y publica como cualquier otra.
 
 ## Compilación de listas
