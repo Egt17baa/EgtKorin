@@ -196,6 +196,7 @@ class CheckViewModel internal constructor(
         launchRequest {
             when (val read = readQr(uri)) {
                 is QrRead.Text -> checkedQr(read.payload)
+                is QrRead.Choice -> CheckView.ImageNotRead(QrRead.Several(read.codes.distinctBy { it.text }.size))
                 else -> CheckView.ImageNotRead(read)
             }
         }

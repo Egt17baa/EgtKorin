@@ -14,6 +14,8 @@ import com.google.zxing.common.reedsolomon.GenericGF
 import com.google.zxing.common.reedsolomon.ReedSolomonEncoder
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import io.github.egt17baa.egtkorin.check.QrRead
+import io.github.egt17baa.egtkorin.check.QrReplyParser
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -58,6 +60,12 @@ class QrImageDecoderTest {
         return String(reply, 1, reply.size - 1, Charsets.UTF_8)
     }
 
+    /** The texts [reply] lets the person choose among, in order. */
+    private fun offered(reply: ByteArray): List<String> {
+        assertEquals("status of ${reply.toList().take(2)}", QrReply.CHOICE, reply[0])
+        return (QrReplyParser.parse(reply) as QrRead.Choice).codes.map { it.text }
+    }
+
     @Test
     fun screenshot_qr_is_read() {
         val payload = "https://ejemplo.es/acceso?id=42&ñ=sí"
@@ -82,11 +90,11 @@ class QrImageDecoderTest {
     }
 
     @Test
-    fun normal_and_inverted_qr_in_one_image_is_several() {
+    fun normal_and_inverted_qr_in_one_image_are_offered() {
         val image =
             halves(qr("https://uno.example/", scale = 8), qr("https://dos.example/", scale = 8, inverted = true))
 
-        assertArrayEquals(byteArrayOf(QrReply.SEVERAL, 2), decode(png(image)))
+        assertEquals(listOf("https://uno.example/", "https://dos.example/"), offered(decode(png(image))))
     }
 
     @Test
@@ -112,14 +120,15 @@ class QrImageDecoderTest {
     }
 
     @Test
-    fun two_qr_codes_are_reported_not_guessed() {
+    fun two_qr_codes_are_offered_not_guessed() {
         val image = screen(1400, 700, Color.WHITE)
         Canvas(image).apply {
             drawBitmap(qr("https://banco.example/", scale = 8), 40f, 120f, null)
             drawBitmap(qr("https://banco-falso.example/", scale = 8), 760f, 120f, null)
         }
 
-        assertArrayEquals(byteArrayOf(QrReply.SEVERAL, 2), decode(png(image)))
+        val texts = offered(decode(png(image)))
+        assertEquals(listOf("https://banco.example/", "https://banco-falso.example/"), texts)
     }
 
     // ---- Task 21 review I-1 (INVARIANT #1): a code ZXing sees but cannot read is never «no code» or clean ----

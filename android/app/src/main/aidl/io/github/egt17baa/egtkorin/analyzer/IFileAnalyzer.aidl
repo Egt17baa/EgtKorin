@@ -25,9 +25,10 @@ interface IFileAnalyzer {
     byte[] analyzeAppFiles(in ParcelFileDescriptor[] fds, long budgetMs, long dexBudgetBytes);
 
     /**
-     * ANALYZER_PROTOCOL 2 (Plan 5c Task 21): the QR codes of one image (at most 32 MiB), within budgetMs (1 to
-     * 600 000). Never refused for what the image holds: byte 0 is the status (0 text, 1 none, 2 several + byte 1 the
-     * count, 3 unreadable, 4 too large, 5 out of time) and, only with 0, the text as UTF-8 (at most 4 096 bytes).
+     * ANALYZER_PROTOCOL 2 (Plan 5c Task 21), and 4 for status 6: the QR codes of one image (at most 32 MiB), within
+     * budgetMs (1 to 600 000). Never refused for what the image holds: byte 0 is the status (0 text, 1 none, 2 more than
+     * ten + byte 1 the count, 3 unreadable, 4 too large, 5 out of time, 6 two to ten to choose among); with 0, the text
+     * as UTF-8 (at most 4 096 bytes); with 6, the codes, their places and their texts as QrReply says.
      */
     byte[] decodeQr(in ParcelFileDescriptor fd, long budgetMs);
 

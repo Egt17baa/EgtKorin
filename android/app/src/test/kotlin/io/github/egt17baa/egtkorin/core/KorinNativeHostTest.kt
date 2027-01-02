@@ -187,11 +187,11 @@ class KorinNativeHostTest {
     }
 
     @Test
-    fun analyzer_protocol_3_goes_with_analyzer_version_6() {
-        // Two numbers, each with its own changes: the pages took the Binder interface to 3, and the photos, videos,
-        // sounds and fonts known by their first bytes took the engine's analysis to 6, so the stored files are read
-        // again.
-        assertEquals(3, ANALYZER_PROTOCOL)
+    fun analyzer_protocol_4_goes_with_analyzer_version_6() {
+        // Two numbers, each with its own changes: the QR codes to choose among took the Binder interface to 4, and the
+        // photos, videos, sounds and fonts known by their first bytes took the engine's analysis to 6, so the stored
+        // files are read again.
+        assertEquals(4, ANALYZER_PROTOCOL)
         assertEquals(6, KorinNative.nativeAnalyzerVersion())
     }
 

@@ -34,7 +34,17 @@ sealed interface QrRead {
     /** No QR code in the image. */
     data object NoCode : QrRead
 
-    /** [count] different codes (2 or more): never guessed which one is meant. */
+    /**
+     * From 2 to 10 codes ([codes], in the order of their numbers) of an image of [width] x [height] pixels: the person
+     * chooses which one is checked, never guessed. What they hold is not in its text form.
+     */
+    data class Choice(
+        val width: Int,
+        val height: Int,
+        val codes: List<QrCode>,
+    ) : QrRead
+
+    /** More codes than can be offered, [count] different ones: never guessed which one is meant. */
     data class Several(
         val count: Int,
     ) : QrRead
@@ -56,6 +66,22 @@ sealed interface QrRead {
 
     /** The same, and it is looking inside a large file: it may take minutes. */
     data object BusyLarge : QrRead
+}
+
+/** Where a code is in its image: its centre ([x], [y]) and its [side], in pixels. */
+data class QrPlace(
+    val x: Int,
+    val y: Int,
+    val side: Int,
+)
+
+/** One code of a [QrRead.Choice]: its [text], untrusted and maybe secret (a wifi's password), and its [place]. */
+data class QrCode(
+    val text: String,
+    val place: QrPlace,
+) {
+    /** Without the text: what a code holds is never written down. */
+    override fun toString() = "QrCode($place)"
 }
 
 /** The budget of one QR read in `:analyzer` (C3: both passes inside it). */
@@ -176,7 +202,8 @@ class QrReader internal constructor(
 /**
  * Validates the analyzer's reply to `decodeQr` (see [QrReply]); it is untrusted. An unknown status, a length that
  * does not match its status, a count below 2, a text that is empty, over 4 096 bytes or not valid UTF-8 ⇒
- * [QrRead.Unreadable].
+ * [QrRead.Unreadable]. So is a choice of fewer than 2 or more than 10 codes, of an image with a side of 0 or over
+ * 2 048, or with a code whose centre is outside it or whose side is 0 or longer than the image's shorter one.
  */
 object QrReplyParser {
     fun parse(reply: ByteArray): QrRead {
@@ -185,6 +212,7 @@ object QrReplyParser {
         return when (status) {
             QrReply.TEXT -> text(reply)
             QrReply.SEVERAL -> several(reply)
+            QrReply.CHOICE -> choice(reply)
             else -> STATUS_ONLY[status]?.takeIf { reply.size == 1 } ?: QrRead.Unreadable
         }
     }
@@ -204,21 +232,66 @@ object QrReplyParser {
     }
 
     private fun text(reply: ByteArray): QrRead {
-        val length = reply.size - 1
-        if (length !in 1..QrReply.MAX_TEXT_BYTES) return QrRead.Unreadable
+        val text = text(ByteBuffer.wrap(reply, 1, reply.size - 1))
+        return if (text == null) QrRead.Unreadable else QrRead.Text(text)
+    }
+
+    /** What is left of [bytes] as a code's text; null if it is empty, too long or not valid UTF-8. */
+    private fun text(bytes: ByteBuffer): String? {
+        if (bytes.remaining() !in 1..QrReply.MAX_TEXT_BYTES) return null
         val decoder =
             Charsets.UTF_8
                 .newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
         return try {
-            QrRead.Text(decoder.decode(ByteBuffer.wrap(reply, 1, length)).toString())
+            decoder.decode(bytes).toString()
         } catch (_: CharacterCodingException) {
-            QrRead.Unreadable
+            null
         }
     }
 
+    private fun choice(reply: ByteArray): QrRead {
+        if (reply.size <= CHOICE_HEAD_BYTES) return QrRead.Unreadable
+        val bytes = ByteBuffer.wrap(reply, 1, reply.size - 1)
+        val count = bytes.get().toInt() and BYTE_MASK
+        val width = number(bytes)
+        val height = number(bytes)
+        val sides = 1..QrReply.MAX_SIDE
+        val fits = count in QrReply.MIN_CHOICE..QrReply.MAX_CHOICE && width in sides && height in sides
+        val codes = if (fits) List(count) { code(bytes, width, height) }.filterNotNull() else emptyList()
+        val whole = fits && codes.size == count && !bytes.hasRemaining()
+        return if (whole) QrRead.Choice(width, height, codes) else QrRead.Unreadable
+    }
+
+    /** The next code of [bytes], of an image of [width] x [height]; null if it does not add up. */
+    private fun code(
+        bytes: ByteBuffer,
+        width: Int,
+        height: Int,
+    ): QrCode? {
+        if (bytes.remaining() < CODE_HEAD_BYTES) return null
+        val place = QrPlace(x = number(bytes), y = number(bytes), side = number(bytes))
+        val length = number(bytes)
+        val inside = place.x < width && place.y < height && place.side in 1..minOf(width, height)
+        val start = bytes.position()
+        val fits = inside && length <= bytes.remaining()
+        if (fits) bytes.position(start + length)
+        val text = if (fits) text(ByteBuffer.wrap(bytes.array(), start, length)) else null
+        return text?.let { QrCode(it, place) }
+    }
+
+    /** A number of two bytes, never negative. */
+    private fun number(bytes: ByteBuffer): Int = bytes.short.toInt() and SHORT_MASK
+
     private const val BYTE_MASK = 0xFF
+    private const val SHORT_MASK = 0xFFFF
+
+    /** Of a choice, after the status: the count, the width and the height. */
+    private const val CHOICE_HEAD_BYTES = 5
+
+    /** Of each code, before its text: its centre, its side and the text's length. */
+    private const val CODE_HEAD_BYTES = 8
 }
 
 /**

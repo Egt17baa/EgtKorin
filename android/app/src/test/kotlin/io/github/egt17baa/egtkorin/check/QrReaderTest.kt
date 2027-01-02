@@ -235,6 +235,91 @@ class QrReaderTest {
         assertSame("over 4 096 bytes", QrRead.Unreadable, QrReplyParser.parse(limit + 'a'.code.toByte()))
     }
 
+    /** A reply with the codes [codes] of an image of [width] x [height], as the analyzer writes it. */
+    private fun choice(
+        vararg codes: Code,
+        count: Int = codes.size,
+        width: Int = 1_000,
+        height: Int = 500,
+    ): ByteArray =
+        codes.fold(byteArrayOf(QrReply.CHOICE, count.toByte()) + two(width) + two(height)) { reply, code ->
+            reply + two(code.x) + two(code.y) + two(code.side) + two(code.length) + code.text
+        }
+
+    private fun two(number: Int) = byteArrayOf((number shr 8).toByte(), number.toByte())
+
+    private class Code(
+        val text: ByteArray,
+        val x: Int = 200,
+        val y: Int = 100,
+        val side: Int = 90,
+        val length: Int = text.size,
+    ) {
+        constructor(text: String) : this(text.toByteArray())
+    }
+
+    @Test
+    fun a_choice_of_codes_is_read_with_its_places() {
+        val reply = choice(Code("uno"), Code("dos ñ".toByteArray(), x = 999, y = 499, side = 500))
+
+        val read = QrReplyParser.parse(reply) as QrRead.Choice
+        assertEquals(1_000 to 500, read.width to read.height)
+        assertEquals(listOf("uno", "dos ñ"), read.codes.map { it.text })
+        assertEquals(listOf(QrPlace(200, 100, 90), QrPlace(999, 499, 500)), read.codes.map { it.place })
+
+        // The largest there is: ten codes at the limit, in an image at the limit.
+        val full = ByteArray(QrReply.MAX_TEXT_BYTES) { 'a'.code.toByte() }
+        val largest = choice(*Array(10) { Code(full) }, width = 2_048, height = 2_048)
+        assertEquals(41_046, largest.size)
+        assertEquals(10, (QrReplyParser.parse(largest) as QrRead.Choice).codes.size)
+    }
+
+    /** What the codes hold never goes where the object is written down, a log included. */
+    @Test
+    fun a_choice_written_down_has_no_text_of_a_code() {
+        val read = QrReplyParser.parse(choice(Code("WIFI:P:secreto;;"), Code("otra clave")))
+
+        assertFalse(read.toString(), "secreto" in read.toString() || "clave" in read.toString())
+    }
+
+    @Test
+    fun a_choice_that_does_not_add_up_is_unreadable() {
+        val one = Code("uno")
+        val two = Code("dos")
+
+        fun with(other: Code) = choice(one, other)
+        val text = "dos".toByteArray()
+        val hostile =
+            mapOf(
+                "only the status" to byteArrayOf(QrReply.CHOICE),
+                "no codes" to choice(),
+                "one code" to choice(one),
+                "eleven codes" to choice(*Array(11) { one }),
+                "more codes than it says" to choice(one, two, two, count = 2),
+                "fewer codes than it says" to choice(one, two, count = 3),
+                "no width" to choice(one, two, width = 0),
+                "no height" to choice(one, two, height = 0),
+                "too wide" to choice(one, two, width = 2_049),
+                "too high" to choice(one, two, height = 2_049),
+                "a centre past the right edge" to with(Code(text, x = 1_000)),
+                "a centre past the bottom edge" to with(Code(text, y = 500)),
+                "no side" to with(Code(text, side = 0)),
+                "a side larger than the image" to with(Code(text, side = 501)),
+                "no text" to with(Code("")),
+                "a text over the limit" to with(Code(ByteArray(QrReply.MAX_TEXT_BYTES + 1) { 'a'.code.toByte() })),
+                "broken UTF-8" to with(Code(byteArrayOf(0xC3.toByte()))),
+                "overlong UTF-8" to with(Code(byteArrayOf(0xC0.toByte(), 0xAF.toByte()))),
+                "a length past the end" to with(Code(text, length = 4)),
+                "a length short of the end" to with(Code(text, length = 2)),
+                "one byte too many" to choice(one, two) + 0,
+            )
+        for ((what, reply) in hostile) assertSame(what, QrRead.Unreadable, QrReplyParser.parse(reply))
+        val whole = choice(one, two)
+        for (size in 1 until whole.size) {
+            assertSame("cut at $size", QrRead.Unreadable, QrReplyParser.parse(whole.copyOf(size)))
+        }
+    }
+
     @Test
     fun limits_are_the_specs() {
         assertEquals(5_000L, io.github.egt17baa.egtkorin.analyzer.QR_QUEUE_WAIT_MS)

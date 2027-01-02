@@ -262,7 +262,7 @@ class CheckStringsTest {
             // its text is checked like any other input
             QrRead.NoCode -> "check_qr_no_code"
 
-            is QrRead.Several -> "check_qr_several"
+            is QrRead.Choice, is QrRead.Several -> "check_qr_several"
 
             QrRead.Unreadable -> "check_qr_unreadable"
 

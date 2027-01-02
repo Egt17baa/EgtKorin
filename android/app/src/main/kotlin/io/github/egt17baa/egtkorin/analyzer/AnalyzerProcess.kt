@@ -7,11 +7,12 @@ import io.github.egt17baa.egtkorin.safeLog
 
 /**
  * Version of the AIDL contract (`IFileAnalyzer`), which `protocolVersion()` reports: the client refuses a service that
- * reports another one. 2 since Plan 5c Task 21 (`decodeQr`), 3 since large files are read in pages (`analyzeFilePage`).
+ * reports another one. 2 since Plan 5c Task 21 (`decodeQr`), 3 since large files are read in pages (`analyzeFilePage`),
+ * 4 since the person chooses among several QR codes (`decodeQr`).
  * Not the engine's `ANALYZER_VERSION` (unchanged, so no stored file is read again) nor the reply's format
  * ([ANALYZER_REPLY_VERSION]).
  */
-const val ANALYZER_PROTOCOL = 3
+const val ANALYZER_PROTOCOL = 4
 
 /**
  * The `"v"` of the analyzer's file and app replies: equal to the engine's `scan::reply::PROTOCOL_VERSION`

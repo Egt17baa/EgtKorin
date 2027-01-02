@@ -2832,7 +2832,8 @@ probar.
   `protocolVersion()`, `analyzeFile(fd, budgetMs)`, `analyzeAppFiles(fds, budgetMs, dexBudgetBytes)` y, desde el
   Plan 5c (tarea 21), `decodeQr(fd, budgetMs)`; y `analyzeFilePage(fd, cursor, pageMs, budgetMs)`, una página de un
   archivo grande (`docs/formats.md`, «Páginas de un archivo grande»). Solo recibe descriptores de solo lectura abiertos por la app; nunca
-  una ruta, un nombre, la lista `hashes` ni datos de la app. `ANALYZER_PROTOCOL` (3 desde las páginas) es la versión
+  una ruta, un nombre, la lista `hashes` ni datos de la app. `ANALYZER_PROTOCOL` (3 desde las páginas, 4 desde
+  que se elige entre varios QR) es la versión
   de este contrato, la que da `protocolVersion()`; no es la del motor. El `"v"` de las respuestas de archivo y de app
   es `ANALYZER_REPLY_VERSION` (1), igual al `PROTOCOL_VERSION` del motor (`KorinNativeHostTest` lo comprueba con la
   biblioteca real); el formato de esas respuestas no cambió, ni `ANALYZER_VERSION`, así que no se vuelve a analizar
@@ -2878,15 +2879,29 @@ probar.
   En el proceso aislado el decodificador corre en un hilo propio bajo el vigilante, con tres límites: la imagen se lee
   entera hasta 32 MiB (más ⇒ `TOO_LARGE`), Android la decodifica en software reducida a 2 048 px por el lado mayor
   antes de que ZXing la vea, y el texto de un código ocupa como mucho 4 096 bytes UTF-8 (más ⇒ `TOO_LARGE`). La
-  respuesta es un byte de estado: 0 texto (seguido del texto), 1 ningún código, 2 varios (seguido del número), 3 no se
-  pudo leer, 4 demasiado grande, 5 fuera de plazo; otra cosa, o una longitud que no cuadra, es «no se pudo leer».
+  respuesta es un byte de estado: 0 texto (seguido del texto), 1 ningún código, 2 más de diez códigos (seguido de
+  cuántos textos distintos), 3 no se pudo leer, 4 demasiado grande, 5 fuera de plazo, 6 de dos a diez códigos para
+  elegir; otra cosa, o una longitud que no cuadra, es «no se pudo leer».
+  El estado 6 lleva todo de una vez, para no volver a leer una imagen que podría ser ya otra: un byte con cuántos son
+  (2 a 10), el ancho y el alto de la imagen decodificada y, por código, el centro (x, y), el lado, el largo del texto y
+  el texto en UTF-8; cada número menos el primero, en dos bytes, el alto delante. Como mucho, 41 046 bytes. La app no se
+  fía: cuántos fuera de 2 a 10, medidas fuera de 1 a 2 048, un centro fuera de la imagen, un lado de cero o mayor que
+  el lado corto de la imagen, un texto vacío, de más de 4 096 bytes o con UTF-8 roto, o un byte de menos o de más ⇒
+  «no se pudo leer».
   Cómo se decide: ZXing (`MultiDetector` y luego el `Decoder` de QR de cada símbolo, `TRY_HARDER`) pasa dos veces, la
   imagen y la imagen invertida (códigos claros sobre pantalla oscura), dentro del mismo presupuesto. Un símbolo
-  detectado que no se lee, que da un texto vacío o que es parte de un *structured append* ⇒ «no se pudo leer», aunque
-  haya al lado otro código legible: una lectura parcial nunca sale como un único texto limpio. Sin ningún texto
-  leído, patrones de localización vistos en cualquiera de las dos pasadas ⇒ «no se pudo leer»; «ningún código» solo
-  si ninguna pasada vio patrones. Con textos, los distintos de las dos pasadas: uno ⇒ texto, más ⇒ «varios» (nunca se
-  elige uno).
+  detectado que no se lee, que da un texto vacío o que es parte de un *structured append* ha fallado. Cuentan los
+  textos distintos de las dos pasadas:
+  - **Dos o más** ⇒ elige la persona (nunca la app), aunque otros símbolos hayan fallado: con varios códigos alineados
+    ZXing ve además «símbolos» hechos con esquinas de códigos distintos, y no se distinguen de un código dañado. Por
+    eso se dice siempre que puede haber más. Cada sitio lleva su número, también si repite un texto; el mismo código
+    visto en las dos pasadas (mismo texto, centros a menos de medio código) cuenta una vez. Los números van por filas de
+    arriba abajo, y en cada fila de izquierda a derecha; son de la misma fila los que tienen el centro a menos de medio
+    código por debajo del más alto. Con más de diez sitios ⇒ estado 2.
+  - **Uno** ⇒ texto; pero si algo ha fallado ⇒ «no se pudo leer», aunque haya al lado un código legible: una lectura
+    parcial nunca sale como un único texto limpio.
+  - **Ninguno** ⇒ «no se pudo leer» si algo ha fallado o si cualquiera de las dos pasadas vio patrones de localización;
+    «ningún código» solo si ninguna los vio.
   - **Lo que queda sin ver** (límite declarado): con más de un código en la imagen puede leerse solo uno. Micro QR y
     rMQR no se leen. Por eso la pantalla del resultado enseña el contenido leído, para que el usuario vea qué se ha
     comprobado

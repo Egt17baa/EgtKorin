@@ -275,7 +275,7 @@ object CheckTexts {
             // never shown: a text is checked
             QrRead.NoCode -> R.string.check_qr_no_code
 
-            is QrRead.Several -> R.string.check_qr_several
+            is QrRead.Choice, is QrRead.Several -> R.string.check_qr_several
 
             QrRead.Unreadable -> R.string.check_qr_unreadable
 
