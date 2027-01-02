@@ -271,19 +271,42 @@ class FileScanWorker internal constructor(
         const val LOOK_NOTIFICATION_ID = 0x230001
         const val LOOK_CHANNEL = "file_large"
 
-        private fun graphRun(
+        internal fun graphRun(
             context: Context,
             mode: FileScanMode,
         ): FileScanRun {
             val graph = (context.applicationContext as EgtKorinApplication).graph
             return when (mode) {
-                FileScanMode.PERIODIC -> FileScanRun({ graph.periodicFileCheck() })
-                FileScanMode.WEEKLY -> FileScanRun({ graph.fullFileScan(FullScanKind.WEEKLY) }, graph.fullScan.examined)
-                FileScanMode.MANUAL -> FileScanRun({ graph.fullFileScan(FullScanKind.MANUAL) }, graph.fullScan.examined)
-                FileScanMode.CATCH_UP -> FileScanRun({ graph.catchUpFileScan() }, graph.fullScan.examined)
-                FileScanMode.LARGE -> FileScanRun({ graph.largeFiles(idle = true) })
-                FileScanMode.LARGE_CHARGING -> FileScanRun({ graph.largeFiles(idle = false) })
-                FileScanMode.LOOK -> graph.largeLookRun()
+                FileScanMode.PERIODIC -> {
+                    FileScanRun({
+                        graph.filter.resumeIfWanted()
+                        graph.periodicFileCheck()
+                    })
+                }
+
+                FileScanMode.WEEKLY -> {
+                    FileScanRun({ graph.fullFileScan(FullScanKind.WEEKLY) }, graph.fullScan.examined)
+                }
+
+                FileScanMode.MANUAL -> {
+                    FileScanRun({ graph.fullFileScan(FullScanKind.MANUAL) }, graph.fullScan.examined)
+                }
+
+                FileScanMode.CATCH_UP -> {
+                    FileScanRun({ graph.catchUpFileScan() }, graph.fullScan.examined)
+                }
+
+                FileScanMode.LARGE -> {
+                    FileScanRun({ graph.largeFiles(idle = true) })
+                }
+
+                FileScanMode.LARGE_CHARGING -> {
+                    FileScanRun({ graph.largeFiles(idle = false) })
+                }
+
+                FileScanMode.LOOK -> {
+                    graph.largeLookRun()
+                }
             }
         }
     }

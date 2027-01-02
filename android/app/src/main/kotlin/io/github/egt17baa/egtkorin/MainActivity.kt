@@ -339,6 +339,8 @@ class MainActivity :
         graph.checkStorageAccess()
         // Plan 5b §5.4: the file watch is decided again at every app open; a refused service start is tried again here.
         graph.watchFiles()
+        // The filter that the user left on and does not run is started: the phone may not have let it start by itself.
+        graph.filter.resumeIfWanted()
         home.refresh()
         // Back from the notification settings with alerts now allowed: post what is pending (in the background).
         graph.checkAlertPermission()

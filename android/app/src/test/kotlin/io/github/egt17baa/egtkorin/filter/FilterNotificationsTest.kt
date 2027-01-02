@@ -530,6 +530,23 @@ class FilterNotificationsTest {
         assertNull(tap.data)
     }
 
+    /** What a reboot said of a filter that did not come back is over once it filters, or waits in its pause. */
+    @Test
+    fun `the notice that the filter does not run goes once it does`() {
+        for ((state, over) in listOf(
+            FilterState.Starting to false,
+            FilterState.Retrying to false,
+            FilterState.Fallback to false,
+            FilterState.Paused(1) to true,
+            FilterState.Active(emptySet()) to true,
+        )) {
+            notifications.notRunning(R.string.filter_not_running_refused)
+            notifications.postStatus(state, StrictPrivateDns.NO)
+            val refused = context.getString(R.string.filter_not_running_refused)
+            assertEquals("$state", over, posted().none { refused in it.text() })
+        }
+    }
+
     private companion object {
         const val PHISHING_FILE = "phishing-fedcba9876543210.kfl"
         const val GENERATED_AT = 1_797_984_000L

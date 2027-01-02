@@ -728,7 +728,14 @@ Hoy hay cuatro excepciones, todas hasta el 2027-03-08:
   `POST_NOTIFICATIONS` (Android 13+) no se muestran; pedirlo en contexto es de la interfaz.
 - **Arranque**: `BootReceiver` (`BOOT_COMPLETED` y `MY_PACKAGE_REPLACED`, para que una actualización de la APK
   no deje el filtro apagado) reactiva el servicio solo si el filtro estaba activo y la app conserva el permiso de
-  VPN. Con «VPN siempre activa» Android arranca el servicio (acción `android.net.VpnService`) y este marca el
+  VPN (`FilterResume`). Hay móviles que no entregan esos avisos hasta que se abre la app, o nunca; por eso lo mismo
+  se intenta al abrir la app (`MainActivity.onResume`) y en las revisiones de 15 minutos de archivos y de apps: con el
+  interruptor encendido, el permiso de VPN y el filtro parado, lo arranca. No toca los ajustes (una pausa sigue en
+  pausa), no reintenta un filtro parado por un error suyo, y va por la cola de órdenes: un «apagar» o una revocación
+  anteriores ganan. Si tras el arranque del móvil Android rechaza el servicio o falta el permiso de VPN, una
+  notificación lo dice, con su motivo; se va sola cuando el filtro funciona o se apaga. En la portada, «Protección
+  desactivada» es solo para el interruptor apagado: encendido y sin filtro dice «La protección no está funcionando»
+  (se puede ver un instante al abrir la app o al encender, hasta «Activando la protección…»). Con «VPN siempre activa» Android arranca el servicio (acción `android.net.VpnService`) y este marca el
   filtro como activo. `onRevoke` (otra VPN o el usuario) ⇒ `Off` y `filterEnabled = false`, y la instancia no
   se vuelve a arrancar aunque la escritura de los ajustes aún no haya terminado (`FilterTeardown`). `onRevoke`
   pone esa escritura (`FilterCommands.disableByRevoke`) en la cola de órdenes de la app, la misma que usa el
@@ -1495,6 +1502,11 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   apps se cancelan antes, así que solo lo puede haber dicho el receptor de paquetes (`PackageWatch`).
   Sin biblioteca de pruebas de WorkManager. El script exige la línea «WatchEndToEndTest passed <prueba>» de las
   quince e imprime las medidas por API.
+- `filter/FilterBootEndToEndTest` (dos reinicios más en cada fila, después del de la vigilancia): con el filtro
+  encendido y los módulos apagados, reiniciar y, sin abrir la app, exigir el servicio de VPN en primer plano y la traza
+  de depuración `filter: Active` de ese arranque, hasta 180 s (los segundos, en el resumen); y con el receptor de
+  arranque de la propia app desactivado, reiniciar, ver que en 30 s nada lo arranca, abrir la app y exigir lo mismo. La
+  CI lo lee antes de la prueba que lo comprueba, porque `am instrument` para la app.
 - **`RealtimeMatrixTest`** (`files/`, cierre R15): la matriz que prueba el
   «Tiempo real» por versión de Android. Doce filas: escritura directa en Download, nombre temporal y renombrado,
   descarga real de `DownloadManager` desde un `ServerSocket` de la propia prueba (`LoopbackHttpServer`, 127.0.0.1),
@@ -1677,7 +1689,8 @@ ejecuta con `python3 -I` (sin rutas del entorno ni del directorio actual):
 
 **Comprobación manual (no automatizable en el emulador):** «VPN siempre activa» con «Bloquear conexiones sin
 VPN» no se puede activar desde `adb` sin root en estas imágenes. En un móvil: Ajustes → Red → VPN → EgtKorin →
-siempre activa + bloquear; comprobar que el filtro arranca solo tras reiniciar, que un dominio de la lista se
+siempre activa (no todos los móviles enseñan esa opción), y comprobar que el filtro arranca solo tras reiniciar. Aparte,
+con «bloquear» también: que arranca solo, que un dominio de la lista se
 bloquea, que la descarga de listas sigue funcionando (la app está excluida de su VPN) y que, si el filtro
 falla repetidamente, pasa a «Fallback» con aviso en vez de dejar el móvil sin red. La lógica de fallback la
 cubren las pruebas JVM de `FilterRunner`.
@@ -1967,7 +1980,14 @@ probar.
 
 *En el móvil, además:*
 
-- **VPN siempre activa y «Bloquear conexiones sin VPN»**: lo que dice la comprobación manual del filtro, antes de esta
+- **El filtro, tras reiniciar**: con el filtro encendido, reiniciar, desbloquear y no abrir la app → en unos minutos
+  sale el icono de VPN, sin avisos repetidos; dos veces seguidas. En un móvil que no deja arrancar a la app: al abrirla,
+  el filtro vuelve sin tocar el interruptor.
+  **Daño.** **Prueba:** `the_filter_comes_back_by_itself_after_a_reboot`, `opening_the_app_brings_the_filter_back`.
+  **Pendiente del móvil.**
+- **VPN siempre activa**, sin bloquear, en un móvil que la ofrezca → al reiniciar, el filtro vuelve solo.
+  **Daño.** **Pendiente del móvil.**
+- **VPN siempre activa con «Bloquear conexiones sin VPN»**: lo que dice la comprobación manual del filtro, antes de esta
   lista → con internet y sin él, anotado; al reiniciar, vuelve sola.
   **Daño.** **Pendiente del móvil.**
 - **Actualizar con datos dentro**: con la APK de prueba anterior usada un rato, instalar encima la nueva, de la misma

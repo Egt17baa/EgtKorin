@@ -138,7 +138,8 @@ class UpdateWithFilterOnTest {
             } else {
                 E2e.waitUntil("none waits after $results", TIMEOUT_MS) { !waits() }
             }
-            E2e.log("one that waited, after $results: waits=${waits()}")
+            val test = "the_daily_work_runs_with_the_filter_off_and_takes_away_one_that_waits"
+            E2e.log("UpdateWithFilterOnTest passed $test: after $results, waits=${waits()}")
         } finally {
             work.cancelUniqueWork(UpdateScheduler.NOW).result.get()
         }

@@ -68,6 +68,9 @@ class HomeStateTest {
         files = files,
     )
 
+    private fun switchedOff(apps: AppsModuleState = PROTECTING) =
+        state(FilterState.Off, apps = apps).let { it.copy(settings = it.settings.copy(filterEnabled = false)) }
+
     private val filtering = FilterState.Active(emptySet())
 
     private companion object {
@@ -145,7 +148,9 @@ class HomeStateTest {
 
     @Test
     fun `filter states map to their shields`() {
-        assertEquals(Shield.Off, state(FilterState.Off).shield)
+        // «Off» is for a switch that is off: with it on, nothing filters and the shield says so.
+        assertEquals(Shield.Off, switchedOff().shield)
+        assertEquals(Shield.NotRunning, state(FilterState.Off).shield)
         assertEquals(Shield.Starting, state(FilterState.Starting).shield)
         assertEquals(Shield.Paused(42), state(FilterState.Paused(42)).shield)
         assertEquals(Shield.Fallback, state(FilterState.Fallback).shield)
@@ -176,7 +181,8 @@ class HomeStateTest {
             listOf(
                 state(FilterState.Fallback) to Shield.Fallback,
                 state(FilterState.Error("filter failed")) to Shield.Error(engineUnavailable = false),
-                state(FilterState.Off) to Shield.Off,
+                switchedOff() to Shield.Off,
+                state(FilterState.Off) to Shield.NotRunning,
                 state(FilterState.Retrying) to Shield.Retrying,
                 state(filtering) to Shield.Protected(),
             )
@@ -509,7 +515,7 @@ class HomeStateTest {
         val off = AppsModuleState(enabled = false, initialDone = true, knownMalware = 1)
 
         assertEquals(Shield.Partial(emptySet(), emptySet(), AppsGap.OFF), state(filtering, apps = off).shield)
-        assertEquals(Shield.Off, state(FilterState.Off, apps = off).shield)
+        assertEquals(Shield.NotRunning, state(FilterState.Off, apps = off).shield)
     }
 
     @Test
@@ -886,7 +892,8 @@ class HomeStateTest {
             "malware in files" to state(filtering, apps = apps, files = FILES_PROTECTING.copy(threats = 1)),
             "partial" to noPhishing,
             "private dns" to state(filtering, bypass = StrictPrivateDns.YES, apps = apps),
-            "off" to state(FilterState.Off, apps = apps),
+            "off" to switchedOff(apps),
+            "not running" to state(FilterState.Off, apps = apps),
             "starting" to state(FilterState.Starting, apps = apps),
             "retrying" to state(FilterState.Retrying, apps = apps),
             "paused" to state(FilterState.Paused(42), apps = apps),

@@ -123,6 +123,9 @@ sealed interface Shield {
 
     data object Off : Shield
 
+    /** The switch is on and nothing filters: never «off», which would ask to turn on what is on already. */
+    data object NotRunning : Shield
+
     data object Starting : Shield
 
     /**
@@ -310,6 +313,7 @@ data class HomeState(
                 when (shield) {
                     is Shield.Partial, Shield.PrivateDns, is Shield.Paused, Shield.Starting, Shield.Retrying,
                     Shield.Fallback, is Shield.Error, Shield.Unavailable, Shield.Off,
+                    Shield.NotRunning,
                     -> true
 
                     Shield.Checking, Shield.Unknown, is Shield.Threat, is Shield.Protected, is Shield.Review -> false
@@ -335,7 +339,7 @@ data class HomeState(
 
     private fun filterShield(f: FilterState): Shield =
         when (f) {
-            FilterState.Off -> Shield.Off
+            FilterState.Off -> if (settings.filterEnabled) Shield.NotRunning else Shield.Off
             FilterState.Starting -> Shield.Starting
             FilterState.Retrying -> Shield.Retrying
             is FilterState.Paused -> Shield.Paused(f.untilMs)

@@ -1005,6 +1005,23 @@ class HomeScreenTest {
         assertEquals(listOf<Route>(Route.Apps), opened)
     }
 
+    private fun notRunning(apps: AppsModuleState = PROTECTING) =
+        state(apps = apps).copy(filter = FilterState.Off) // the switch is on, and nothing filters
+
+    /** «Off», and the advice of turning it on, are for a switch that is off. */
+    @Test
+    fun a_switch_that_is_on_with_no_filter_is_never_called_off() {
+        rule.setContent { AuroraTheme { HomeScreen(notRunning()) } }
+        rule.onNodeWithText("La protección no está funcionando").assertExists()
+        rule
+            .onNodeWithText(
+                "El interruptor está encendido, pero el filtro de webs no está en marcha: " +
+                    "ahora mismo no bloquea nada. Si sigue así, apaga el interruptor y vuelve a encenderlo.",
+            ).assertExists()
+        rule.onNodeWithText(str(R.string.shield_off)).assertDoesNotExist()
+        rule.onNodeWithText(str(R.string.shield_detail_off)).assertDoesNotExist()
+    }
+
     /** The states of the shield that say something else first, by the title of each. */
     private fun besideAnother(apps: AppsModuleState): Map<Int, HomeState> =
         mapOf(
@@ -1018,6 +1035,7 @@ class HomeScreenTest {
             R.string.filter_error to state(FilterState.Error("x"), apps = apps),
             R.string.shield_unavailable to state(apps = apps).copy(engine = EngineStatus.Unavailable),
             R.string.shield_off to state(FilterState.Off, apps = apps),
+            R.string.shield_not_running to notRunning(apps),
         )
 
     private fun shieldSaid(): String {

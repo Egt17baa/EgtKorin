@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Copyright (C) 2026 Egt17baa. Additional terms (GNU GPL v3, section 7): see NOTICE.
+package io.github.egt17baa.egtkorin.filter
+
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import androidx.work.ListenableWorker
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.MainActivity
+import io.github.egt17baa.egtkorin.TestWorkManager
+import io.github.egt17baa.egtkorin.apps.AppScanWorker
+import io.github.egt17baa.egtkorin.apps.ScanMode
+import io.github.egt17baa.egtkorin.files.FileScanMode
+import io.github.egt17baa.egtkorin.files.FileScanWorker
+import io.github.egt17baa.egtkorin.settings.Settings
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowVpnService
+
+/** What starts the filter that the user left on, on the app's real entries: the reboot, the app open, the check. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "en")
+class FilterComesBackTest {
+    private val app = RuntimeEnvironment.getApplication() as EgtKorinApplication
+    private val graph get() = app.graph
+    private val manager = app.getSystemService(NotificationManager::class.java)
+
+    /** As in `MainActivityAlertTest`: the engine belongs to the loader of the plain tests. */
+    @Before
+    fun hostLoaderOwnsTheEngine() {
+        val loader = Class.forName(NATIVE_LOADER, true, Test::class.java.classLoader)
+        val ensureLoaded = loader.methods.single { it.name.startsWith("ensureLoaded") }
+        ensureLoaded.invoke(loader.getDeclaredConstructor().newInstance())
+    }
+
+    @Before
+    fun workManagerIsThere() = TestWorkManager.ensure(app, NoWorkers)
+
+    private object NoWorkers : WorkerFactory() {
+        override fun createWorker(
+            appContext: Context,
+            workerClassName: String,
+            workerParameters: WorkerParameters,
+        ): ListenableWorker? = null
+    }
+
+    @Before
+    @After
+    fun consentGiven() = ShadowVpnService.setPrepareResult(null)
+
+    private fun store(settings: Settings) = runBlocking { graph.settings.update { settings } }
+
+    /** The VPN services asked for, once every command asked for before this has run. */
+    private fun asked(): Int {
+        shadowOf(app.mainLooper).idle()
+        runBlocking { withTimeout(WAIT_MS) { graph.filter.launch { }.join() } }
+        val wanted = EgtKorinVpnService::class.java.name
+        return generateSequence { shadowOf(app).nextStartedService }.count { it.component?.className == wanted }
+    }
+
+    private fun boot() {
+        app.sendBroadcast(Intent(Intent.ACTION_BOOT_COMPLETED).setClass(app, BootReceiver::class.java))
+    }
+
+    private fun notice(): Notification? {
+        val shown = shadowOf(manager).activeNotifications
+        return shown.firstOrNull { it.tag == "not-running" }?.notification
+    }
+
+    private fun Notification.says() =
+        extras.getCharSequence(Notification.EXTRA_TITLE).toString() to
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+
+    @Test
+    fun `opening the app starts the filter that was left on and does not run`() {
+        store(Settings(filterEnabled = true, pausedUntilMs = Settings.PAUSED_UNTIL_REENABLED))
+        val opened = Robolectric.buildActivity(MainActivity::class.java).setup()
+        assertEquals(1, asked())
+        val stored = runBlocking { graph.settings.settings.first() }
+        assertEquals("it comes back paused", Settings.PAUSED_UNTIL_REENABLED, stored.pausedUntilMs)
+
+        store(Settings(filterEnabled = false))
+        opened.pause().resume()
+        assertEquals("off stays off", 0, asked())
+        opened.pause().stop().destroy()
+    }
+
+    /** The files' check and the apps': either may be the only module that is on. */
+    @Test
+    fun `the 15-minute checks start it too`() {
+        store(Settings(filterEnabled = true))
+        runBlocking { FileScanWorker.graphRun(app, FileScanMode.PERIODIC).run(FileScanMode.PERIODIC) }
+        assertEquals(1, asked())
+        runBlocking { AppScanWorker.graphRun(app).run(ScanMode.CHANGES) }
+        assertEquals(1, asked())
+    }
+
+    @Test
+    fun `a reboot starts it, and says nothing`() {
+        store(Settings(filterEnabled = true))
+        boot()
+        assertEquals(1, asked())
+        assertNull(notice())
+    }
+
+    @Test
+    fun `a reboot without the VPN consent starts nothing and says it`() {
+        ShadowVpnService.setPrepareResult(Intent("consent"))
+        store(Settings(filterEnabled = true))
+        boot()
+        assertEquals(0, asked())
+        assertEquals(
+            "Protection is not working" to
+                "EgtKorin does not have the VPN permission now, and the site filter blocks nothing. " +
+                "Open EgtKorin and turn the switch off and on again. If you use another VPN, it will be disconnected.",
+            notice()?.says(),
+        )
+
+        graph.filter.stop()
+        asked()
+        assertNull("the user turned it off: it is over", notice())
+    }
+
+    @Test
+    fun `a reboot with the filter off says nothing, with or without the consent`() {
+        store(Settings(filterEnabled = false))
+        for (consent in listOf(null, Intent("consent"))) {
+            ShadowVpnService.setPrepareResult(consent)
+            boot()
+            assertEquals(0, asked())
+            assertNull(notice())
+        }
+    }
+
+    @Test
+    fun `a start that Android refuses is said, and only that`() {
+        sayNotRunning(app, ResumeOutcome.STARTED)
+        sayNotRunning(app, ResumeOutcome.NOT_NEEDED)
+        assertNull(notice())
+
+        sayNotRunning(app, ResumeOutcome.REFUSED)
+        assertEquals(
+            "Protection is not working" to
+                "The site filter could not start and blocks nothing. Open EgtKorin to try again.",
+            notice()?.says(),
+        )
+    }
+
+    private companion object {
+        const val WAIT_MS = 30_000L
+        const val NATIVE_LOADER = "io.github.egt17baa.egtkorin.core.NativeLoader"
+    }
+}

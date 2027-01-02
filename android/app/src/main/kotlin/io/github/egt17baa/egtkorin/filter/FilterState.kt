@@ -129,6 +129,12 @@ class FilterStatus {
     /** No instance owns the status and it reads Off: nothing runs and nothing failed. */
     fun isIdle(): Boolean = synchronized(lock) { owner == null && state.value == FilterState.Off }
 
+    /** Nothing runs, and nothing failed but a start that Android refused: [FilterResume] may start the filter. */
+    fun canResume(): Boolean =
+        synchronized(lock) {
+            owner == null && state.value.let { it == FilterState.Off || it == FilterState.Error(START_REFUSED_REASON) }
+        }
+
     /**
      * The teardown may start a new instance: none owns the status, and it reads Off, or Error when the user
      * asked for a start after that error ([afterError]; final review I2).

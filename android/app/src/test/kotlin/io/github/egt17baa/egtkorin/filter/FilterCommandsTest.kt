@@ -169,15 +169,6 @@ class FilterCommandsTest {
             assertTrue(status.isIdle())
         }
 
-    @Test
-    fun `boot_receiver_restarts_only_if_enabled - and only with the VPN consent still granted`() {
-        assertTrue(shouldStartOnBoot(Settings(filterEnabled = true), vpnPrepared = true))
-        assertFalse(shouldStartOnBoot(Settings(filterEnabled = false), vpnPrepared = true))
-        assertFalse(shouldStartOnBoot(Settings(filterEnabled = true), vpnPrepared = false))
-        val paused = Settings(filterEnabled = true, pausedUntilMs = Settings.PAUSED_UNTIL_REENABLED)
-        assertTrue(shouldStartOnBoot(paused, vpnPrepared = true))
-    }
-
     /**
      * Allow-categories: a grant names its categories (a malware block's: malware only); it reaches the running engine
      * as stored, and a later plain grant (ads and trackers) adds to it, never takes it away.

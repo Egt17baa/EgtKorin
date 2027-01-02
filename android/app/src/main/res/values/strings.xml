@@ -63,6 +63,10 @@
     <!-- Protection controls, block log, exceptions and settings (Plan 4 task 10). -->
     <string name="shield_off">Protection is off</string>
     <string name="shield_detail_off">Turn on the switch to block the sites that match EgtKorin\'s lists.</string>
+    <string name="shield_not_running">Protection is not working</string>
+    <string name="shield_detail_not_running">The switch is on, but the site filter is not running: right now it blocks nothing. If it stays like this, turn the switch off and on again.</string>
+    <string name="filter_not_running_refused">The site filter could not start and blocks nothing. Open EgtKorin to try again.</string>
+    <string name="filter_not_running_no_vpn">EgtKorin does not have the VPN permission now, and the site filter blocks nothing. Open EgtKorin and turn the switch off and on again. If you use another VPN, it will be disconnected.</string>
     <string name="shield_starting">Turning protection on…</string>
     <string name="shield_detail_starting">Starting the DNS filter.</string>
     <string name="shield_detail_disabled">Switched off by you: %1$s</string>

@@ -16,6 +16,7 @@ import android.system.OsConstants
 import io.github.egt17baa.egtkorin.AppGraph
 import io.github.egt17baa.egtkorin.EgtKorinApplication
 import io.github.egt17baa.egtkorin.R
+import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.lists.ActiveLists
 import io.github.egt17baa.egtkorin.lists.ListsKeys
@@ -200,6 +201,7 @@ class EgtKorinVpnService :
                 // Off and Error come with the service going away: no status notification to show then.
                 val shown = s !is FilterState.Off && s !is FilterState.Error
                 if (shown) contained("status notification") { notifications.postStatus(s, b, watching) }
+                if (TestHooks.TRACING) TestHooks.trace("filter: ${s::class.simpleName}") // the emulator's boot step
             }
     }
 

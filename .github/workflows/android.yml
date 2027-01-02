@@ -790,6 +790,8 @@ jobs:
           live_scan_test="$pkg.check.LiveScanEndToEndTest"
           # The update that withdraws a key of the lists: two apps, two runs.
           key_test="$pkg.lists.ListsKeyWithdrawnEndToEndTest"
+          # The filter left on over a real reboot: four runs, two reboots.
+          filter_boot_test="$pkg.filter.FilterBootEndToEndTest"
           # The memory of the table of results: its own run too, for a process with nothing else in it.
           memory_test="$pkg.files.FileTableMemoryTest"
           checker_tests="$check_test,$qr_test,$old_lists_test,$parity_test,$check_cost_test,$filter_cost_test,$live_scan_test"
@@ -1323,9 +1325,16 @@ jobs:
           # Bounded: the slowest test (the soak) takes about 70 s; the whole run stays far below this.
           prepare_step "$step_before"
           out="$(timeout 1200 adb shell am instrument -w -e e2eStubResolver 10.0.2.2 -e e2eBigLists "$big_on_device" \
-            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$death_test,$sync_test,$app_watch_test,$report_test,$watch_test,$matrix_test,$memory_test,$checker_tests" \
+            -e notClass "$apps_test,$worker_test,$analyzer_test,$files_test,$death_test,$sync_test,$app_watch_test,$report_test,$watch_test,$matrix_test,$memory_test,$filter_boot_test,$checker_tests" \
             "$runner" 2>&1 || true)"
           check_step "instrumented tests" "$step_before" "$out"
+          # A test skipped by an assumption also reports OK: require the line it logs when it passed.
+          daily_test=the_daily_work_runs_with_the_filter_off_and_takes_away_one_that_waits
+          logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
+          if ! grep -q "UpdateWithFilterOnTest passed $daily_test:" <<<"$logged"; then
+            echo "::error::UpdateWithFilterOnTest.$daily_test did not log that it passed (skipped or not run)"
+            fail_check "UpdateWithFilterOnTest.$daily_test"
+          fi
           # Final review I5: «Operador» on Android 17+ without ACCESS_LOCAL_NETWORK, which the release and
           # prueba builds do not declare. Revoking kills the app's process, so it happens here, between two
           # runs; the test itself fails if the permission is still granted.
@@ -1409,6 +1418,7 @@ jobs:
             picked_move_is_deleted_by_the_systems_own_provider \
             stuck_provider_read_is_abandoned_at_its_deadline share_accepts_a_granted_content_uri_and_rejects_file \
             what_android_says_of_the_end_of_the_isolated_analyzer a_name_that_is_not_text_is_read_by_its_bytes \
+            restored_file_is_in_the_index_other_apps_read \
             memory_card_is_read_whole_and_its_file_moves_and_comes_back
           logged="$(adb logcat -d -s EgtKorinE2E:I || true)"
           echo "file analyzer hang on API $sdk: $({ grep -oE 'killed_by=[a-z]+' <<<"$logged" || true; } | tail -n 1)"
@@ -1943,42 +1953,46 @@ jobs:
           # streamed log ends with the device's adb connection: the reader is synced first (its lines up to here are
           # read by the next window), then a new reader appends to the same file after the boot, after the reboot
           # mark that starts e2e_faults.py's pid map again (review m3: boot daemons reuse the app's old pids).
-          e2e_run "boot, prepare again (Plan 5b Task 28)" "$watch_test#boot_prepare" -e e2eWatchPhase boot-prepare
-          sync_stream || echo "::warning::the streamed log lags before the reboot (its lines up to here may be lost)"
-          kill "$stream_pid" 2>/dev/null || true
-          wait "$stream_pid" 2>/dev/null || true
-          # CI cycle 9: after `adb reboot` (init reboots at once, no framework shutdown) API 34 came back with the
-          # watch's owner NONE, so the module or «Acceso a todos los archivos» read as off; app ops changes are written
-          # to disk by the framework later or at its shutdown. A user's reboot goes through the framework's shutdown:
-          # `svc power reboot` does the same. The app ops of both permissions are printed before and after the reboot,
-          # and the reboot is known by a new kernel boot_id, not by the device dropping off adb.
-          echo "app ops before the reboot on API $sdk: $(adb shell appops get "$pkg" MANAGE_EXTERNAL_STORAGE \
-            | tr -d '\r') | $(adb shell appops get "$pkg" ACTIVATE_VPN | tr -d '\r')"
-          old_boot_id="$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
-          adb shell svc power reboot e2e || true
-          booted=0
-          for _ in $(seq 1 150); do
-            sleep 2
-            if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] \
-              && boot_id="$(timeout 10 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r')" \
-              && [ -n "$boot_id" ] && [ "$boot_id" != "$old_boot_id" ]; then
-              booted=1
-              break
+          reboot_device() {
+            local old_boot_id boot_id booted
+            sync_stream || echo "::warning::the streamed log lags before the reboot (its lines up to here may be lost)"
+            kill "$stream_pid" 2>/dev/null || true
+            wait "$stream_pid" 2>/dev/null || true
+            # CI cycle 9: after `adb reboot` (init reboots at once, no framework shutdown) API 34 came back with the
+            # watch's owner NONE, so the module or «Acceso a todos los archivos» read as off; app ops changes are written
+            # to disk by the framework later or at its shutdown. A user's reboot goes through the framework's shutdown:
+            # `svc power reboot` does the same. The app ops of both permissions are printed before and after the reboot,
+            # and the reboot is known by a new kernel boot_id, not by the device dropping off adb.
+            echo "app ops before the reboot on API $sdk: $(adb shell appops get "$pkg" MANAGE_EXTERNAL_STORAGE \
+              | tr -d '\r') | $(adb shell appops get "$pkg" ACTIVATE_VPN | tr -d '\r')"
+            old_boot_id="$(adb shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')"
+            adb shell svc power reboot e2e || true
+            booted=0
+            for _ in $(seq 1 150); do
+              sleep 2
+              if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] \
+                && boot_id="$(timeout 10 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r')" \
+                && [ -n "$boot_id" ] && [ "$boot_id" != "$old_boot_id" ]; then
+                booted=1
+                break
+              fi
+            done
+            if [ "$booted" -ne 1 ]; then
+              echo "::error::the emulator did not reboot and finish booting after svc power reboot (API $sdk)"
+              # Review H-7 m-1: nothing after it can run, so the step ends here; the final list names it too.
+              fail_check "the emulator did not reboot"
+              exit 1
             fi
-          done
-          if [ "$booted" -ne 1 ]; then
-            echo "::error::the emulator did not reboot and finish booting after svc power reboot (API $sdk)"
-            # Review H-7 m-1: nothing after it can run, so the step ends here; the final list names it too.
-            fail_check "the emulator did not reboot"
-            exit 1
-          fi
-          echo "app ops after the reboot on API $sdk: $(adb shell appops get "$pkg" MANAGE_EXTERNAL_STORAGE \
-            | tr -d '\r') | $(adb shell appops get "$pkg" ACTIVATE_VPN | tr -d '\r')"
-          # A partial last line of the old reader stays its own; the mark is a line of its own.
-          printf '\n%s\n' "e2e-faults: device rebooted, pid map reset" >> "$stream"
-          adb logcat -b main -b system -b crash -b events >> "$stream" 2>/dev/null &
-          stream_pid=$!
-          trap on_exit EXIT
+            echo "app ops after the reboot on API $sdk: $(adb shell appops get "$pkg" MANAGE_EXTERNAL_STORAGE \
+              | tr -d '\r') | $(adb shell appops get "$pkg" ACTIVATE_VPN | tr -d '\r')"
+            # A partial last line of the old reader stays its own; the mark is a line of its own.
+            printf '\n%s\n' "e2e-faults: device rebooted, pid map reset" >> "$stream"
+            adb logcat -b main -b system -b crash -b events >> "$stream" 2>/dev/null &
+            stream_pid=$!
+            trap on_exit EXIT
+          }
+          e2e_run "boot, prepare again (Plan 5b Task 28)" "$watch_test#boot_prepare" -e e2eWatchPhase boot-prepare
+          reboot_device
           # Within 60 s it is «running»; a service seen only later (up to 180 s) is «late», still red in the check, and
           # its time is the measurement (CI cycle 8: absent at 60 s on API 34, cause unknown without the boot's log).
           boot_service=absent
@@ -2009,6 +2023,50 @@ jobs:
           e2e_run "boot, check (Plan 5b Task 28)" "$watch_test#boot_starts_watch_service_on_this_sdk" \
             -e e2eWatchPhase boot-check -e e2eBootService "$boot_service" -e e2eBootSeconds "$boot_seconds"
           require_passed WatchEndToEndTest boot_starts_watch_service_on_this_sdk
+          # The same with the filter on, and nobody opening the app: its service in the foreground and the debug build's
+          # trace of this boot saying «filter: Active». Up to $1 s; the answer is in filter_seen and filter_seconds.
+          filter_wait() {
+            filter_seen=absent
+            filter_seconds=none
+            local i logged
+            for i in $(seq 1 "$1"); do
+              logged="$(adb logcat -d -s EgtKorinE2E:I 2>/dev/null || true)"
+              if service_up EgtKorinVpnService && grep -q "filter: Active" <<<"$logged"; then
+                filter_seen=active
+                filter_seconds="$i"
+                break
+              fi
+              sleep 1
+            done
+            echo "filter on API $sdk, $2: $filter_seen (${filter_seconds} s)"
+            adb logcat -d -b main -b system -b events -b crash \
+              | grep -E "EgtKorin|$pkg|BOOT_COMPLETED|Background started FGS" \
+              | grep -vE ' (sync unfroze|freezing|froze) ' | tail -n 100 || true
+          }
+          e2e_run "filter on, before a reboot" "$filter_boot_test#before_a_reboot_with_the_filter_on" \
+            -e e2eFilterBoot prepare
+          require_passed FilterBootEndToEndTest before_a_reboot_with_the_filter_on
+          reboot_device
+          filter_wait 180 "after a reboot, the app not opened"
+          echo "- filter after a reboot, the app not opened: $filter_seen (${filter_seconds} s), API $sdk" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          e2e_run "filter on, after a reboot" "$filter_boot_test#the_filter_comes_back_by_itself_after_a_reboot" \
+            -e e2eFilterBoot check -e e2eFilterSeen "$filter_seen" -e e2eFilterSeconds "$filter_seconds"
+          require_passed FilterBootEndToEndTest the_filter_comes_back_by_itself_after_a_reboot
+          # A phone that does not tell the app of the boot: the app's own receiver is off for this reboot. Nothing starts
+          # the filter (30 s of it are seen), and opening the app does.
+          e2e_run "filter on, before a reboot that the app is not told of" \
+            "$filter_boot_test#before_a_reboot_that_the_app_is_not_told_of" -e e2eFilterBoot prepare-untold
+          require_passed FilterBootEndToEndTest before_a_reboot_that_the_app_is_not_told_of
+          reboot_device
+          filter_wait 30 "after a reboot that the app is not told of, not opened"
+          filter_closed="$filter_seen"
+          adb shell am start -W -n "$pkg/.MainActivity" > /dev/null || true
+          filter_wait 60 "after opening the app"
+          e2e_run "filter back on opening the app" "$filter_boot_test#opening_the_app_brings_the_filter_back" \
+            -e e2eFilterBoot check-untold -e e2eFilterSeenClosed "$filter_closed" -e e2eFilterSeen "$filter_seen" \
+            -e e2eFilterSeconds "$filter_seconds"
+          require_passed FilterBootEndToEndTest opening_the_app_brings_the_filter_back
           # Run last: the background start and replace again with the VPN consent
           # revoked (appops ACTIVATE_VPN default: VpnService.prepare asks again), then the consent restored. A scan
           # that neither enters the foreground nor finishes is red: Important, for review, no re-run.

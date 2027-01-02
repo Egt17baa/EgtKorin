@@ -5,21 +5,18 @@ package io.github.egt17baa.egtkorin.filter
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.net.VpnService
 import io.github.egt17baa.egtkorin.EgtKorinApplication
+import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.TestHooks
 import io.github.egt17baa.egtkorin.safeLog
-import io.github.egt17baa.egtkorin.settings.Settings
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.first
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Turns the filter back on after a reboot or an app update if it was on (spec Plan 4 §6.3). Both
- * broadcasts may start a foreground service from the background. With the system's «VPN siempre activa»
- * Android starts the service itself; starting it again here is harmless. The file watch is decided too (Plan 5b §5.4,
- * Task 19): when its owner is its own service, the decision starts `FileWatchService` while the broadcast still allows
- * it (the broadcast waits a few seconds at most for that decision).
+ * Turns the filter back on after a reboot or an app update if it was on (spec Plan 4 §6.3, [FilterResume]); if it
+ * cannot, a notification says so. Both broadcasts may start a foreground service from the background. With the
+ * system's «VPN siempre activa» Android starts the service itself; starting it again here is harmless. The file watch
+ * is decided too (Plan 5b §5.4, Task 19): when its owner is its own service, the decision starts `FileWatchService`
+ * while the broadcast still allows it (the broadcast waits a few seconds at most for that decision).
  */
 class BootReceiver : BroadcastReceiver() {
     @Suppress("TooGenericExceptionCaught") // a failure here must only mean "not restarted", never a crash
@@ -33,19 +30,7 @@ class BootReceiver : BroadcastReceiver() {
         val pending = goAsync()
         val job =
             try {
-                app.graph.filter.launch {
-                    try {
-                        val repository = app.graph.settings
-                        val settings = repository.settings.first()
-                        if (shouldStartOnBoot(settings, vpnPrepared = VpnService.prepare(app) == null)) {
-                            EgtKorinVpnService.start(app)
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        safeLog("filter restart after boot failed", e)
-                    }
-                }
+                app.graph.filter.resumeIfWanted { sayNotRunning(app, it) }
             } catch (e: RuntimeException) {
                 safeLog("filter restart after boot not started", e)
                 null
@@ -68,11 +53,16 @@ class BootReceiver : BroadcastReceiver() {
     }
 }
 
-/**
- * Only a filter the user left on, and only with the VPN consent still granted: without it the tunnel
- * cannot open (another VPN took over) and the service would just fail.
- */
-internal fun shouldStartOnBoot(
-    settings: Settings,
-    vpnPrepared: Boolean,
-): Boolean = settings.filterEnabled && vpnPrepared
+/** The filter that the user left on did not come back: a notification says it, since nobody has opened the app. */
+internal fun sayNotRunning(
+    context: Context,
+    outcome: ResumeOutcome,
+) {
+    val text =
+        when (outcome) {
+            ResumeOutcome.REFUSED -> R.string.filter_not_running_refused
+            ResumeOutcome.NO_CONSENT -> R.string.filter_not_running_no_vpn
+            ResumeOutcome.STARTED, ResumeOutcome.NOT_NEEDED -> return
+        }
+    FilterNotifications(context) { null }.notRunning(text)
+}

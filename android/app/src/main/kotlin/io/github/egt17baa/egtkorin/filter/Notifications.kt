@@ -10,6 +10,7 @@ import android.content.Context
 import android.graphics.drawable.Icon
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
+import androidx.annotation.StringRes
 import io.github.egt17baa.egtkorin.R
 import io.github.egt17baa.egtkorin.apps.AppIntents
 import io.github.egt17baa.egtkorin.lists.ActiveLists
@@ -293,10 +294,23 @@ class FilterNotifications internal constructor(
         watching: Boolean = false,
     ) {
         manager?.notify(ID_STATUS, status(state, bypass, watching))
+        if (state is FilterState.Active || state is FilterState.Paused) clearNotRunning(ctx)
     }
 
     /** «La protección se ha detenido por un error» (the tunnel is closed). */
     fun stoppedByError() = postAlert(ID_ERROR, ctx.getString(R.string.filter_error))
+
+    /**
+     * After a reboot or an update, the filter that the user left on does not run: [text] says why and what to do. Gone
+     * once the filter runs, or the user turns it off ([clearNotRunning]).
+     */
+    fun notRunning(
+        @StringRes text: Int,
+    ) {
+        createChannels() // The process may have just started for the broadcast.
+        val builder = alertBuilder(ctx.getString(text)).setContentTitle(ctx.getString(R.string.shield_not_running))
+        manager?.notify(TAG_NOT_RUNNING, ID_ERROR, builder.build())
+    }
 
     /** «La protección está detenida por un error; tienes internet sin filtrar». */
     fun fallback() = postAlert(ID_ERROR, ctx.getString(R.string.filter_fallback))
@@ -518,6 +532,15 @@ class FilterNotifications internal constructor(
         const val CHANNEL_ALERTS = "filter_alerts"
         const val ID_STATUS = 1
         const val ID_ERROR = 2
+
+        /** Beside an [ID_ERROR] of the service, whose text says something else. */
+        private const val TAG_NOT_RUNNING = "not-running"
+
+        /** The filter runs, or the user turned it off: [notRunning] is over. */
+        fun clearNotRunning(context: Context) {
+            context.getSystemService(NotificationManager::class.java)?.cancel(TAG_NOT_RUNNING, ID_ERROR)
+        }
+
         const val PAUSE_15_MIN_MS = 15L * 60 * 1000
         const val PAUSE_1_H_MS = 60L * 60 * 1000
         const val DANGER_ID_BASE = 0x1000

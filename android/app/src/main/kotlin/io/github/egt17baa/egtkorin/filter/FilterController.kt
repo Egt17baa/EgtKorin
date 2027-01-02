@@ -170,11 +170,22 @@ class FilterController(
         reportWhenDropped(job) { graph.filterStatus.reportStartFailure() }
     }
 
+    /**
+     * Starts the filter again if the user left it on and it does not run ([FilterResume]); [said] gets what was done,
+     * on the command queue. Nothing is said when the switch could not be read (logged).
+     */
+    internal fun resumeIfWanted(said: (ResumeOutcome) -> Unit = {}): Job =
+        launch {
+            val consent = { VpnService.prepare(app) == null }
+            said(FilterResume(graph.settings, graph.filterStatus, consent) { EgtKorinVpnService.start(app) }.run())
+        }
+
     /** Turns the filter off; the running service sees it and closes the tunnel. */
     override fun stop() {
         launch { commands ->
             commands.disable()
             graph.filterStatus.clearError() // no service left to report Off after an error
+            FilterNotifications.clearNotRunning(app)
         }
     }
 

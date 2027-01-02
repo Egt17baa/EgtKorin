@@ -167,12 +167,15 @@ class AppScanWorker internal constructor(
         private const val HOLD_MAX_MS = 10 * 60_000L
         const val CHANNEL = "app_scan"
 
-        private fun graphRun(context: Context): AppScanRun {
+        internal fun graphRun(context: Context): AppScanRun {
             val graph = (context.applicationContext as EgtKorinApplication).graph
             val runner =
                 ScanModeRunner(graph.appScanner, graph.scanCursor, graph.installedApps, System::currentTimeMillis)
             // One run is one alert batch: the alerts of a run share their sound, whatever they are for.
-            return AppScanRun({ mode -> graph.appAlerts.batch { runner.run(mode) } }, graph.appScanner.progress)
+            return AppScanRun({ mode ->
+                if (mode == ScanMode.CHANGES) graph.filter.resumeIfWanted() // this module's 15-minute check
+                graph.appAlerts.batch { runner.run(mode) }
+            }, graph.appScanner.progress)
         }
 
         /**

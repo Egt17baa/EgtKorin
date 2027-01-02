@@ -26,6 +26,7 @@ internal fun shieldTitle(shield: Shield): Int =
         Shield.Unavailable -> R.string.shield_unavailable
         Shield.Unknown -> R.string.shield_unknown
         Shield.Off -> R.string.shield_off
+        Shield.NotRunning -> R.string.shield_not_running
         Shield.Starting -> R.string.shield_starting
         is Shield.Protected -> R.string.shield_protected
         is Shield.Review -> R.string.shield_review
@@ -92,6 +93,7 @@ private fun simpleDetail(shield: Shield): Int =
         Shield.Unavailable -> R.string.shield_detail_unavailable
         Shield.Unknown -> R.string.state_failed
         Shield.Off -> R.string.shield_detail_off
+        Shield.NotRunning -> R.string.shield_detail_not_running
         Shield.Starting -> R.string.shield_detail_starting
         Shield.PrivateDns -> R.string.shield_detail_private_dns
         Shield.Retrying -> R.string.shield_detail_retrying
