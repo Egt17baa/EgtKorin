@@ -1292,7 +1292,7 @@ adb shell am instrument -w -e e2eStubResolver 10.0.2.2 \
   - `new_list_over_a_partial_large_zip_opens_nothing`: una lista nueva se compara con lo guardado, sin abrir el archivo;
   - `compression_bomb_in_a_large_zip_ends_it_partial_with_its_reason`: queda «Análisis parcial» con su motivo;
   - `analyzer_memory_has_its_limits_and_the_filter_outlives_the_passes`: pico de memoria del analizador (`VmHWM`) de 144 MiB
-    como mucho en el caso corriente y 240 en el peor, ninguna muerte en las pasadas (3; en el job de 2 GB, 20) y el filtro
+    como mucho en el caso corriente y 240 en el peor, ninguna muerte en las pasadas (3; en el job `small-memory`, 20) y el filtro
     activo en todas. Las cifras van al resumen aunque pase;
   - `look_now_starts_and_cancelled_says_so`: «Mirar ahora» empieza, se cancela con un toque y dice que se canceló.
   Tarjeta de memoria: `memory_card_is_read_whole_and_its_file_moves_and_comes_back`. «Análisis completo» lee un archivo limpio
@@ -1936,7 +1936,8 @@ probar.
 - **Móvil con poca memoria y una APK grande** (Rust I1 y M3): analizar una app con una APK muy grande, y otra con un
   directorio central muy grande, en un móvil de poca RAM → la app termina con «No se pudo analizar» o «Análisis
   incompleto» y no se cierra ni se pierde el veredicto por hash.
-  **Daño.** **Prueba:** `analyzer_memory_has_its_limits_and_the_filter_outlives_the_passes`. (en un emulador de 2 GB).
+  **Daño.** **Prueba:** `analyzer_memory_has_its_limits_and_the_filter_outlives_the_passes`. (en un emulador; la memoria que tenía,
+  en el resumen de `small-memory`).
 
 *En el móvil, además:*
 
@@ -4138,10 +4139,12 @@ flujo, no en `gradle.properties`); es una segunda línea, no lo que evita los 42
   los checks obligatorios. **Excepción documentada:** el emulador, `platform-tools` y la imagen del sistema
   los instala `android-emulator-runner` con el sdkmanager del runner y no están fijados por hash; la
   revisión de la imagen (`ro.build.fingerprint`) se registra en el log de cada ejecución.
-- **analyzer memory on 2 GB (34)** (`small-memory`): las dos APK de **build**, comprobadas por su suma, en un emulador con
-  Android 14 y 2 GB de memoria. Corre solo la prueba de memoria del analizador, con 20 pasadas, y escribe las cifras en el
-  registro y en el resumen aunque pase. Es rojo si no corrieron las 20, si murió el analizador, si hay un fallo de la app o si
-  el emulador tenía más memoria. No es un check obligatorio.
+- **analyzer memory on a small phone (34)** (`small-memory`): las dos APK de **build**, comprobadas por su suma, en un emulador con
+  Android 14 al que se le piden 2 GB de memoria (`-lowram`, sin lo que el emulador la sube a 2560 MB, y `mem=2048M` al
+  núcleo). Corre solo la prueba de memoria del analizador, con 20 pasadas, y escribe las cifras en el
+  registro y en el resumen aunque pase. Es rojo si no corrieron las 20, si murió el analizador, o si hay un
+  fallo de la app. El resumen da la memoria que tenía de verdad (`MemTotal`): si no eran 2 GB, mide igual, con un aviso y con
+  esa cifra. No es un check obligatorio.
 - **files to try on a phone** (`phone-files`): solo en una ejecución lanzada a mano. Hace y sube, 30 días, `prueba-4gb` y
   `prueba-1gb` (carpetas de bytes al azar, que GitHub entrega como un ZIP cada una), `prueba-macro.docx` (la macro es solo
   texto) y `hoja-qr.html` (un enlace y una red wifi, inventados). Las APK para instalar son las de **prueba APK signing** de

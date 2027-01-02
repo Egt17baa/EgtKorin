@@ -22,9 +22,6 @@ internal object LargeZips {
     const val MIB = 1024 * 1024
     const val ENTRIES = 10_000
 
-    /** As many as the largest directory that is read may have, of the fewest bytes. */
-    const val HOSTILE_RECORDS = 667_088
-
     /** The entry of [spread] that is not zeros: the last one of those that are read. */
     const val LAST = "e9999.bin"
 
@@ -65,12 +62,11 @@ internal object LargeZips {
 
     /**
      * An archive of 64 MiB, in it one of 32 MiB, and in it an entry of 32 MiB; [wide]: with the directories of both as
-     * large as they may be. [records]: how many empty ones the outer directory has besides.
+     * large as they may be and still be read, which takes the most memory. A larger one is refused before it takes any.
      */
     fun chain(
         file: File,
         wide: Boolean,
-        records: Int = 0,
     ) {
         val c = File(file.path + ".c")
         val middle = File(file.path + ".m")
@@ -90,10 +86,7 @@ internal object LargeZips {
                 zip.filled("pad", HELD - directory - middle.length())
                 zip.widen(directory, COMMENT)
             }
-            RawZip(file).use { zip ->
-                zip.stored("0.zip", top)
-                zip.widen(records * SMALLEST + SMALLEST, 0)
-            }
+            RawZip(file).use { it.stored("0.zip", top) }
         } finally {
             listOf(c, middle, top).forEach { it.delete() }
         }
@@ -266,35 +259,12 @@ internal object LargeZips {
             body.use {
                 val at = body.filePointer
                 waiting.inputStream().use { it.copyTo(sink, BLOCK) }
-                if (records > MANY) many(at, body.filePointer)
                 val end = little(END).putInt(0x06054b50).putInt(0)
-                repeat(2) { end.putShort(minOf(records, MANY + 1).toShort()) }
-                end.putInt(if (records > MANY) -1 else length.toInt())
-                end.putInt(if (records > MANY) -1 else at.toInt()).putShort(0)
+                repeat(2) { end.putShort(records.toShort()) }
+                end.putInt(length.toInt()).putInt(at.toInt()).putShort(0)
                 body.write(end.array())
             }
             waiting.delete()
-        }
-
-        /** The end of a ZIP of over 65 535 records. */
-        private fun many(
-            at: Long,
-            here: Long,
-        ) {
-            val end =
-                little(76)
-                    .putInt(0x06064b50)
-                    .putLong(44)
-                    .putShort(45)
-                    .putShort(45)
-                    .putLong(0)
-            listOf(records, records, length, at).forEach { end.putLong(it) }
-            end
-                .putInt(0x07064b50)
-                .putInt(0)
-                .putLong(here)
-                .putInt(1)
-            body.write(end.array())
         }
 
         private fun little(bytes: Int) = ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -305,7 +275,6 @@ internal object LargeZips {
     private const val RECORD_BYTES = 46
     private const val END = 22
     private const val DAY: Short = 0x21
-    private const val MANY = 65_534L
 
     /** A record with a name of four bytes. */
     private const val SMALLEST = RECORD_BYTES + 4

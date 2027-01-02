@@ -645,7 +645,7 @@ class FileScanEndToEndTest {
     /**
      * The peak of the isolated analyzer's whole process (`VmHWM`) over what it has at rest, with a chain of archives of
      * 64, 32 and 32 MiB and with the file made to take the most; then passes of both with the filter on ([PASSES], or
-     * as many as CI says: twenty on a phone of 2 GB): the analyzer answers in all, and the app and its filter go on.
+     * as many as CI says: twenty on a small phone): the analyzer answers in all, and the app and its filter go on.
      */
     @Test
     fun analyzer_memory_has_its_limits_and_the_filter_outlives_the_passes() {
@@ -653,14 +653,14 @@ class FileScanEndToEndTest {
         val chain = File(context.cacheDir, "e2e-chain.zip").also { written += it }
         val hostile = File(context.cacheDir, "e2e-hostile.zip").also { written += it }
         LargeZips.chain(chain, wide = false)
-        LargeZips.chain(hostile, wide = true, records = LargeZips.HOSTILE_RECORDS)
+        LargeZips.chain(hostile, wide = true)
         val idle = idleAnalyzerKb()
         val ofChain = analyzerPeakKb(chain) - idle
         val ofHostile = analyzerPeakKb(hostile) - idle
         val line = "idle=${idle}kB chain=+${ofChain}kB hostile=+${ofHostile}kB"
         E2e.log("$TEST analyzer_peak $line (API ${Build.VERSION.SDK_INT})")
         assertTrue("the chain: $line", ofChain in 1..ORDINARY_LIMIT_KB)
-        assertTrue("the hostile file: $line", ofHostile in 1..HOSTILE_LIMIT_KB)
+        assertTrue("the hostile file, which is read and takes more: $line", ofHostile in ofChain..HOSTILE_LIMIT_KB)
         val passes = InstrumentationRegistry.getArguments().getString(PASSES_ARGUMENT)?.toInt() ?: PASSES
 
         startFilter()

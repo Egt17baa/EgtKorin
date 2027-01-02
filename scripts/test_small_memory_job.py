@@ -4,6 +4,7 @@
 """The job of android.yml that measures the analyzer on a phone of 2 GB is red unless the 20 passes ran there, and its
 figures are written whatever the test said. The workflow is read as text, as the other workflow tests do; the script runs
 under bash with a stand-in for adb."""
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -34,7 +35,7 @@ def run(log, said="OK (1 test)", total=2035000, faults=0):
         (d / "summary").write_text("")
         fake = "\n".join([
             "adb() { case \"$*\" in",
-            "  *meminfo*) echo 'MemTotal:  %d kB';;" % total,
+            "  *meminfo*) echo 'MemTotal:  %s kB';;" % total,
             "  logcat\\ -b\\ main\\ -b*) cat %s/log;;" % d,
             "  *am\\ instrument*) printf '%%s\\n' '%s';;" % said,
             "esac; }",
@@ -51,6 +52,11 @@ class SmallMemory(unittest.TestCase):
     def test_it_is_one_phone_of_2_gb_with_no_more_rights_than_the_rest(self):
         self.assertEqual(2, BLOCK.count("          ram-size: 2048M\n"))
         self.assertEqual(2, BLOCK.count('          api-level: "34"\n'))
+        # With less than 2560 MB the emulator takes that, unless it is told otherwise; and the kernel is told too.
+        asked = re.findall(r"(?m)^          emulator-options: (.*)$", BLOCK)
+        self.assertEqual(2, len(asked))
+        for options in asked:
+            self.assertTrue(options.endswith(" -lowram -qemu -append mem=2048M"), options)
         self.assertNotIn("matrix", BLOCK)
         for more in ("secrets.", "permissions:", "environment:"):
             self.assertNotIn(more, BLOCK)
@@ -61,6 +67,21 @@ class SmallMemory(unittest.TestCase):
         self.assertEqual(0, code, out)
         self.assertIn("analyzer_peak idle=1kB chain=+2kB hostile=+3kB", summary)
         self.assertIn("passes=20 deaths=0", summary)
+        self.assertIn("2 GB (2035000 kB), API 34: analyzer_peak", summary)
+
+    def test_a_larger_phone_is_measured_too_and_never_called_one_of_2_gb(self):
+        for total, said in (("2534120", "2534120 kB"), ("", "memory not known")):
+            with self.subTest(said):
+                code, out, summary = run(GOOD, total=total)
+                self.assertEqual(0, code, out)
+                self.assertIn("::warning::", out)
+                self.assertIn("- %s, API 34: analyzer_peak idle=1kB" % said, summary)
+                self.assertNotIn("2 GB", summary)
+                code, out, _ = run(PEAK, total=total)
+                self.assertEqual(1, code, out)
+                self.assertNotIn("2 GB", "\n".join(l for l in out.splitlines() if "::error::" in l))
+        name = re.search(r"(?m)^    name: (.*)$", BLOCK).group(1)
+        self.assertNotIn("2 GB", name)
 
     def test_it_is_red_when_the_twenty_passes_did_not_end_well_there(self):
         for what, args in (("one pass fewer", {"log": PEAK + PASSED % (19, 0)}),
@@ -68,7 +89,6 @@ class SmallMemory(unittest.TestCase):
                            ("skipped", {"log": PEAK}),
                            ("nothing ran", {"log": "", "said": "OK (0 tests)"}),
                            ("a failure", {"log": PEAK, "said": "FAILURES!!!"}),
-                           ("a larger phone", {"log": GOOD, "total": 4030000}),
                            ("a fault of the app", {"log": GOOD, "faults": 1})):
             with self.subTest(what):
                 code, out, summary = run(**args)

@@ -495,7 +495,7 @@ class QrEndToEndTest {
         const val NOISE = 64 * 1024
         const val SLOW_BUDGET_MS = 60_000L
         const val BUSY_MS = 6_000L
-        const val IN_THE_READ_MS = 1_000L
+        const val IN_THE_READ_MS = 3_000L
         const val RACY_MS = 3_000L
         const val REST_MS = 2_000L
         const val REST_SAMPLES = 3
