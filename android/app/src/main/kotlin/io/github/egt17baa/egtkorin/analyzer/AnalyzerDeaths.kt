@@ -32,7 +32,8 @@ fun interface AnalyzerDeaths {
 /**
  * [AnalyzerDeaths] from what Android keeps of how each process of the app ended. It writes it down a moment after the
  * client knows of the death, so it is waited for, [waitMs] at most. Whether it keeps it of an isolated process depends
- * on Android: without it, [AnalyzerDeath.UNKNOWN].
+ * on Android: without it, [AnalyzerDeath.UNKNOWN]. An end that Android or the user decided ([DECIDED]) is skipped: it
+ * may be of another analyzer that nobody needed any more, and it is never the file's fault.
  */
 class AndroidAnalyzerDeaths(
     private val context: Context,
@@ -55,13 +56,13 @@ class AndroidAnalyzerDeaths(
         }
     }
 
-    /** The last end of the analyzer's process since [startMs]. */
+    /** The last end of the analyzer's process since [startMs] that may be of a call. */
     @Suppress("TooGenericExceptionCaught") // Whatever fails, nothing is known of it.
     private fun endSince(startMs: Long): ApplicationExitInfo? =
         try {
             checkNotNull(context.getSystemService(ActivityManager::class.java))
                 .getHistoricalProcessExitReasons(context.packageName, 0, 0)
-                .filter { it.timestamp >= startMs && isAnalyzer(it.processName) }
+                .filter { it.timestamp >= startMs && isAnalyzer(it.processName) && it.reason !in DECIDED }
                 .maxByOrNull { it.timestamp }
         } catch (e: RuntimeException) {
             safeLog("analyzer: how it ended could not be read", e)
@@ -78,5 +79,17 @@ class AndroidAnalyzerDeaths(
         const val PROCESS = ":analyzer"
         const val WAIT_MS = 1_000L
         const val STEP_MS = 50L
+
+        /** «Isolated not needed», the ordinary end of an analyzer, is [ApplicationExitInfo.REASON_OTHER]. */
+        val DECIDED =
+            setOf(
+                ApplicationExitInfo.REASON_OTHER,
+                ApplicationExitInfo.REASON_USER_REQUESTED,
+                ApplicationExitInfo.REASON_USER_STOPPED,
+                ApplicationExitInfo.REASON_DEPENDENCY_DIED,
+                ApplicationExitInfo.REASON_FREEZER,
+                ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE,
+                ApplicationExitInfo.REASON_PACKAGE_UPDATED,
+            )
     }
 }

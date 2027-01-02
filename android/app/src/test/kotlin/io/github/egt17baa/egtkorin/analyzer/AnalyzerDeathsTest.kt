@@ -8,6 +8,8 @@ import android.content.Context
 import android.os.Process
 import android.system.OsConstants
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -70,6 +72,51 @@ class AnalyzerDeathsTest {
             assertEquals("$end", end.third, since())
         }
     }
+
+    /** Android ends an analyzer that nobody needs, or the app itself, while the one of the call goes on or falls. */
+    @Test
+    fun an_end_that_android_or_the_user_decided_says_nothing_of_the_call() {
+        val decided =
+            listOf(
+                ApplicationExitInfo.REASON_OTHER,
+                ApplicationExitInfo.REASON_USER_REQUESTED,
+                ApplicationExitInfo.REASON_USER_STOPPED,
+                ApplicationExitInfo.REASON_DEPENDENCY_DIED,
+                ApplicationExitInfo.REASON_FREEZER,
+                ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE,
+                ApplicationExitInfo.REASON_PACKAGE_UPDATED,
+            )
+        for (reason in decided) {
+            ended(reason)
+            assertEquals("only $reason", AnalyzerDeath.UNKNOWN, since())
+        }
+    }
+
+    /** The end of the call comes before or after the one that is not its own: it is the one told. */
+    @Test
+    fun the_end_of_the_call_is_told_whatever_else_ended() {
+        val kill = ApplicationExitInfo.REASON_SIGNALED to OsConstants.SIGKILL
+        val fall = ApplicationExitInfo.REASON_CRASH_NATIVE to OsConstants.SIGABRT
+        var at = START
+        for ((end, told) in listOf(kill to AnalyzerDeath.KILLED, fall to AnalyzerDeath.OTHER)) {
+            ended(ApplicationExitInfo.REASON_OTHER, at = ++at)
+            ended(end.first, end.second, at = ++at)
+            assertEquals("after it", told, since())
+            ended(ApplicationExitInfo.REASON_OTHER, at = ++at)
+            assertEquals("before it", told, since())
+        }
+    }
+
+    /** Android writes the end of the call a moment after the other one: it is waited for. */
+    @Test
+    fun the_end_of_the_call_is_waited_for_past_one_that_is_not_its_own() =
+        runBlocking {
+            ended(ApplicationExitInfo.REASON_OTHER)
+            val told = async { AndroidAnalyzerDeaths(context, waitMs = 30_000).since(START) }
+            delay(200)
+            ended(ApplicationExitInfo.REASON_SIGNALED, OsConstants.SIGKILL, at = START + 6)
+            assertEquals(AnalyzerDeath.KILLED, told.await())
+        }
 
     private companion object {
         const val START = 1_000_000L
