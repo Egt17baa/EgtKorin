@@ -92,17 +92,7 @@ class UpdateWithFilterOnTest {
     /** As the button does. */
     @Test
     fun update_now_ends_an_attempt_at_once() {
-        var result: UpdateResult? = null
-        for (attempt in 1..ATTEMPTS) {
-            val before = graph.listsUpdater.lastResult.value
-            runBlocking { graph.updateNow.request() }
-            result =
-                graph.listsUpdater.lastResult.value
-                    .takeIf { it !== before }
-                    ?.second
-            if (result != null && result != NO_NETWORK) break
-        }
-        reached(result, "update now")
+        reached("update now") { runBlocking { graph.updateNow.request() } }
     }
 
     /** The daily work, enqueued anew so that it is due, over any network and, if the emulator has one, over Wi-Fi. */
@@ -111,8 +101,7 @@ class UpdateWithFilterOnTest {
         val wifi = UpdateNetworks(context).unmetered() != null
         for (only in listOfNotNull(false, true.takeIf { wifi })) {
             runBlocking { graph.settings.update { it.copy(updateOnlyUnmetered = only) } }
-            var result: UpdateResult? = null
-            for (attempt in 1..ATTEMPTS) {
+            reached("daily work, only Wi-Fi=$only") {
                 WorkManager
                     .getInstance(context)
                     .cancelUniqueWork(UpdateScheduler.PERIODIC)
@@ -123,12 +112,7 @@ class UpdateWithFilterOnTest {
                 E2e.waitUntil("the daily work, only Wi-Fi=$only", TIMEOUT_MS, diagnose = ::seen) {
                     graph.listsUpdater.lastResult.value !== before
                 }
-                result =
-                    graph.listsUpdater.lastResult.value
-                        ?.second
-                if (result != NO_NETWORK) break
             }
-            reached(result, "daily work, only Wi-Fi=$only")
         }
     }
 
